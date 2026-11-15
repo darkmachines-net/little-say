@@ -208,7 +208,6 @@ it.each([false, true])('requires registered accounts for AI (anonymous=%s), expo
     /** No external identity exists for this fixture. */
     async deleteUser() {},
     /** No external Apple grant exists for this fixture. */
-    async revokeApple() {},
     /** This adapter owns no resources. */
     async close() {},
   };
