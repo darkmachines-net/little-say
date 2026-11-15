@@ -93,8 +93,9 @@ variable "google_ios_client_id" {
   default = ""
 }
 variable "apple_service_id" {
-  type    = string
-  default = ""
+  type        = string
+  default     = ""
+  description = "Legacy Apple configuration retained for older clients; never enables new Apple sign-in."
 }
 variable "apple_team_id" {
   type    = string
