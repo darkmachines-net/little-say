@@ -1,4 +1,4 @@
-/** @file Verifies job limits, bulk media authorization, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
+/** @file Verifies time-bounded job limits, bulk media authorization, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -157,6 +157,19 @@ it.each([
   await f.pool.query("UPDATE ai_jobs SET created_at=now()-interval '2 minutes' WHERE account_id=$1", [f.alice.id]);
   expect(await f.jobs.submit(f.alice.id, randomUUID(), kind, {})).toMatchObject({ state: 'queued' });
 });
+it('counts old queued work but excludes settled history from admission and activity', async () => {
+  const f = await setup({ AAC_AI_ACCOUNT_JOB_OUTSTANDING: '1' });
+  const id = randomUUID();
+  await f.jobs.submit(f.alice.id, id, 'speech', {});
+  await f.pool.query("UPDATE ai_jobs SET created_at=now()-interval '1 minute' WHERE id=$1", [id]);
+  await f.pool.query(`INSERT INTO ai_jobs(id,account_id,kind,fingerprint,input,state,created_at)
+    SELECT gen_random_uuid(),$1,'speech','past','{}','complete',now()-interval '1 day' FROM generate_series(1,1000)`, [f.alice.id]);
+  expect((await f.jobs.activity(f.alice.id)).speech).toEqual({ queued: 1, working: 0 });
+  await expect(f.jobs.submit(f.alice.id, randomUUID(), 'speech', {})).rejects.toMatchObject({ reason: 'queue-full' });
+  await f.jobs.finish((await f.jobs.claim(id))!, {});
+  await expect(f.jobs.submit(f.alice.id, randomUUID(), 'speech', {})).resolves.toMatchObject({ state: 'queued' });
+});
+
 it('releases expired account capacity on admission without maintenance and preserves healthy claims and request identity', async () => {
   const f = await setup({ AAC_AI_ACCOUNT_BOARD_CONCURRENCY: '2', AAC_AI_ACCOUNT_BOARD_STARTS_PER_MINUTE: '6' });
   const stale = randomUUID(), healthy = randomUUID(), next = randomUUID(), other = new Jobs(f.pool, true, f.jobs.limits);
