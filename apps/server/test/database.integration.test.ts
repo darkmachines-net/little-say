@@ -1,4 +1,4 @@
-/** @file Exercises future additive schema compatibility, atomic transactions, and disposable PostgreSQL schema isolation. */
+/** @file Exercises maintenance indexes and future additive schema compatibility, atomic transactions, and disposable PostgreSQL schema isolation. */
 import pg from 'pg';
 import { PG_MIGRATE_LOCK_ID } from 'node-pg-migrate';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -17,6 +17,14 @@ it('initializes account tables and repeats migrations without duplicate versions
   expect(versions.rows.map(row => row.name)).toEqual(SCHEMA_VERSIONS);
   const tables = await database.pool.query('SELECT tablename FROM pg_tables WHERE schemaname = $1 ORDER BY tablename', [database.schema]);
   expect(tables.rows.map(row => row.tablename)).toEqual(['account_assets', 'account_deletions', 'account_snapshots', 'accounts', 'ai_cancellations', 'ai_image_work', 'ai_jobs', 'browser_sessions', 'media_grants', 'media_objects', 'pgmigrations', 'revoked_browser_sessions', 'service_records', 'web_sessions', 'worker_heartbeats']);
+});
+
+it('keeps all maintenance indexes valid across repeated migrations', async () => {
+  await migrateDatabase(database.config, database.schema);
+  const names = ['account_deletions_due', 'media_grants_owner', 'media_objects_private'];
+  const { rows } = await database.pool.query(`SELECT relname FROM pg_class c JOIN pg_index i ON i.indexrelid=c.oid
+    WHERE c.relnamespace=$1::regnamespace AND c.relname=ANY($2::text[]) AND i.indisvalid ORDER BY relname`, [database.schema, names]);
+  expect(rows.map(row => row.relname)).toEqual(names);
 });
 
 it('appends accounts to an existing foundation database without changing its prior ledger', async () => {
