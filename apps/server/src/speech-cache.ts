@@ -1,5 +1,5 @@
 /**
- * @file Caches speech by normalized words and synthesis profile, independent of board/tile IDs, with immutable clips and bounded synthesis.
+ * @file Bulk-loads speech pointers and caches speech by normalized words and synthesis profile, independent of board/tile IDs, with immutable clips and bounded synthesis.
  */
 
 import { createHash } from 'node:crypto';
@@ -55,10 +55,13 @@ export class SpeechCache {
   /** Look up verified clips without starting synthesis, including when generation is saturated or disabled. */
   async lookup(inputs: SpeechInput[]): Promise<(SpeechInput & { id: string })[]> {
     const normalized = [...new Map(inputs.map(raw => { const input = speechInputSchema.parse(raw); return [JSON.stringify(input), input]; })).values()];
-    const results = await Promise.all(normalized.map(async input => {
-      const key = hash(JSON.stringify({ ...input, ...this.profile }));
+    const keys = normalized.map(input => hash(JSON.stringify({ ...input, ...this.profile })) + '.json');
+    const pointers = await this.storage.readRecords(keys);
+    const results = await Promise.all(normalized.map(async (input, index) => {
+      const pointer = pointers.get(keys[index]);
+      if (!pointer) return null;
       try {
-        const id = speechAssetIdSchema.parse(JSON.parse((await this.storage.read(`${key}.json`)).toString()).id);
+        const id = speechAssetIdSchema.parse(JSON.parse(pointer.toString()).id);
         return await this.read(id) ? { ...input, id } : null;
       } catch (error) { if (missing(error) || error instanceof SyntaxError || (error as Error).name === 'ZodError') return null; throw error; }
     }));

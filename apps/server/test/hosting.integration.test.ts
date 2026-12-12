@@ -1,11 +1,14 @@
-/** @file Verifies job limits, private activity summaries, durable recovery, and authorization of decoded media paths. */
-import { afterEach, expect, it } from 'vitest';
+/** @file Verifies job limits, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
+import { afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Accounts, type Identity } from '../src/accounts/store';
 import { type IdentityService } from '../src/accounts/firebase';
+import { BoardPreparation } from '../src/board-preparation';
+import { GenericContent } from '../src/generic-content';
+import { PictureJobs } from '../src/pictures/jobs';
 import { AccountAccess } from '../src/accounts/access';
 import { Jobs } from '../src/hosting/jobs';
 import { readAiLimits } from '../src/hosting/limits';
@@ -24,6 +27,44 @@ async function setup(env: NodeJS.ProcessEnv = {}) {
   const alice = await accounts.provision(identity), bob = await accounts.provision({ ...identity, uid: randomUUID() });
   return { ...db, root, accounts, jobs, objects, identity, alice, bob };
 }
+it('does not start a proposal when shutdown arrives during its scoped batch lookup', async () => {
+  const f = await setup(), prepare = vi.fn();
+  const batches = new DatabaseCache(f.pool, f.objects, 'batches/' + f.alice.id);
+  const pictures = new PictureJobs(new DatabaseCache(f.pool, f.objects, 'pictures', f.alice.id));
+  const content = new GenericContent(new DatabaseCache(f.pool, f.objects, 'generic-v1'));
+  const service = new BoardPreparation(batches, { propose: vi.fn(), prepare }, pictures, content);
+  vi.spyOn(batches, 'readRecords').mockImplementationOnce(async () => { service.close(); return new Map(); });
+  const write = vi.spyOn(batches, 'write');
+  try {
+    await expect(service.propose({ preparationId: randomUUID(), prompt: 'Animals', board: null })).rejects.toThrow('Preparation unavailable.');
+    expect(prepare).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  } finally { service.close(); pictures.close(); }
+});
+
+it('loads a previous preparation by ID and scopes template and metadata reads', async () => {
+  const f = await setup();
+  const batches = new DatabaseCache(f.pool, f.objects, 'batches/' + f.alice.id);
+  const generic = new DatabaseCache(f.pool, f.objects, 'generic-v1');
+  const id = randomUUID();
+  const batch = { id, state: 'complete', tiles: [] };
+  await batches.write(`batch-${id}.json`, JSON.stringify({ batch, fingerprint: 'saved' }));
+  await f.pool.query(`INSERT INTO service_records(namespace,key,value)
+    SELECT $1,'batch-'||gen_random_uuid()||'.json','{}' FROM generate_series(1,100)`, ['batches/' + f.alice.id]);
+  await generic.write('template-a.json', JSON.stringify({ terms: ['cow'] }));
+  await generic.write('template-b.json', JSON.stringify({ terms: ['cat'] }));
+  expect([...(await generic.relatedTemplates(['cow'])).keys()]).toEqual(['template-a.json']);
+  const list = vi.spyOn(DatabaseCache.prototype, 'list');
+  const reads = vi.spyOn(batches, 'readRecords');
+  const pictures = new PictureJobs(new DatabaseCache(f.pool, f.objects, 'pictures', f.alice.id));
+  const service = new BoardPreparation(batches, { propose: vi.fn() }, pictures, new GenericContent(generic));
+  try {
+    expect(await service.status(id)).toEqual(batch);
+    expect(reads).toHaveBeenCalledExactlyOnceWith([`batch-${id}.json`]);
+    expect(list).not.toHaveBeenCalled();
+  } finally { service.close(); pictures.close(); list.mockRestore(); }
+});
+
 it('removes deleted account records and unowned media while retaining another owner and public assets', async () => {
   const f = await setup(), alice = new DatabaseCache(f.pool, f.objects, 'pictures', f.alice.id);
   const bob = new DatabaseCache(f.pool, f.objects, 'pictures', f.bob.id);

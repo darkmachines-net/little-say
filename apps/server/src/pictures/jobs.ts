@@ -1,4 +1,4 @@
-/** @file Resolves and caches pictures, propagating claim cancellation through shared downloads and provider work. */
+/** @file Resolves pictures with keyed hosted jobs and file-backed restart recovery, propagating claim cancellation through shared downloads and provider work. */
 
 import { createHash } from 'node:crypto';
 import { cacheStore, type CacheStore } from '../hosting/storage';
@@ -39,14 +39,16 @@ export class PictureJobs {
   private closed = false;
   private storage: CacheStore;
   /** Open a dedicated durable cache; unfinished jobs become interrupted rather than repeating paid requests. */
-  constructor(directory: string | CacheStore, readonly provider?: PictureProvider, readonly generationEnabled = false, private concurrency = 2) { this.storage = cacheStore(directory); this.ready = this.restore(); }
+  constructor(directory: string | CacheStore, readonly provider?: PictureProvider, readonly generationEnabled = false, private concurrency = 2) { this.storage = cacheStore(directory); this.ready = this.storage.shared ? Promise.resolve() : this.restore(); }
 
-  private async restore() {
-    for (const name of await this.storage.list()) {
+  private async restore(id?: string) {
+    const names = id ? [`job-${id}.json`] : await this.storage.list();
+    for (const name of names) {
       if (!/^job-[0-9a-f-]+\.json$/.test(name)) continue;
       try {
         const stored = JSON.parse((await this.storage.read(name)).toString()) as StoredJob;
         stored.job = pictureJobSchema.parse(stored.job);
+        if (id && (stored.job.id !== id || this.jobs.has(id))) continue;
         if (!this.storage.shared && (stored.job.state === 'working' || stored.job.state === 'queued')) {
           stored.job = { ...stored.job, state: 'error', error: 'Picture work was interrupted. Retry explicitly to continue.' };
           await this.persist(stored);
@@ -121,6 +123,7 @@ export class PictureJobs {
   async start(raw: PictureJobRequest): Promise<PictureJob> {
     await this.ready;
     const input = pictureJobRequestSchema.parse(raw);
+    if (this.storage.shared && !this.jobs.has(input.requestId)) await this.restore(input.requestId);
     const waiting = this.pending.get(input.requestId);
     if (waiting) { await waiting; return this.start(input); }
     const task = this.enqueue(input); this.pending.set(input.requestId, task);
@@ -140,13 +143,19 @@ export class PictureJobs {
   }
 
   /** Read job status without restarting or retrying work. */
-  async status(id: string): Promise<PictureJob | null> { await this.ready; return uuid.test(id) ? this.jobs.get(id)?.job ?? null : null; }
+  async status(id: string): Promise<PictureJob | null> {
+    await this.ready;
+    if (!uuid.test(id)) return null;
+    if (this.storage.shared && !this.jobs.has(id)) await this.restore(id);
+    return this.jobs.get(id)?.job ?? null;
+  }
   /** Cancel queued work and abort active generation; an already completed request remains readable. */
   async cancel(id: string): Promise<PictureJob | null> {
     await this.ready;
     if (!uuid.test(id)) return null;
     // Cancellation may arrive before the POST response or its durable write.
     const starting = this.pending.get(id); if (starting) await starting.catch(() => {});
+    if (this.storage.shared && !this.jobs.has(id)) await this.restore(id);
     let stored = this.jobs.get(id);
     if (!stored) {
       stored = { fingerprint: '', job: { id, draftId: '', tileId: '', state: 'cancelled' } };

@@ -1,4 +1,4 @@
-/** @file Publishes validated words before picture resolution and prepares durable cancellable batches with isolated generic reuse. */
+/** @file Publishes validated words early and prepares cancellable picture batches with scoped owner and generic cache reads. */
 
 import { createHash } from 'node:crypto';
 import { cacheStore, type CacheStore } from './hosting/storage';
@@ -35,18 +35,20 @@ export class BoardPreparation {
    * deletion. The shared job repository owns interruption; isolated file fixtures reconcile on restart.
    */
   constructor(directory: string | CacheStore, private provider: AiProvider, private pictures: PictureJobs, readonly content: GenericContent, private speech?: SpeechCache, concurrency = 6, private metric?: (event: PreparationMetric) => void) {
-    this.storage = cacheStore(directory); this.scheduler = new PictureScheduler(concurrency); this.ready = this.restore();
+    this.storage = cacheStore(directory); this.scheduler = new PictureScheduler(concurrency); this.ready = this.storage.shared ? Promise.resolve() : this.restore();
   }
-  private async restore() {
-    for (const name of await this.storage.list()) {
-      if (!/^batch-[0-9a-f-]+\.json$/.test(name)) continue;
+  private async restore(ids?: string[]) {
+    const names = ids ? ids.filter(id => uuid.test(id) && !this.records.has(id)).map(id => `batch-${id}.json`)
+      : (await this.storage.list()).filter(name => /^batch-[0-9a-f-]+\.json$/.test(name));
+    if (!names.length) return;
+    for (const [name, data] of await this.storage.readRecords(names)) {
       try {
-        const value = JSON.parse((await this.storage.read(name)).toString()) as Record;
+        const value = JSON.parse(data.toString()) as Record;
         value.batch = pictureBatchSchema.parse(value.batch);
         if (name !== `batch-${value.batch.id}.json` || typeof value.fingerprint !== 'string') continue;
         if (value.envelope) value.envelope = proposalSchema.parse(value.envelope);
         if (!this.storage.shared && value.batch.state === 'working') { value.batch.state = 'error'; for (const tile of value.batch.tiles) if (tile.state !== 'ready') tile.state = 'fallback'; }
-        this.records.set(value.batch.id, value);
+        if (!this.records.has(value.batch.id)) this.records.set(value.batch.id, value);
       } catch { /* Invalid records cannot cause a new provider request. */ }
     }
   }
@@ -72,6 +74,11 @@ export class BoardPreparation {
     await this.ready;
     if (!request.preparationId || this.closed) throw new Error('Preparation unavailable.');
     const id = request.preparationId;
+    if (this.storage.shared) {
+      await this.restore(request.previousPreparationId && request.conversation?.draft ? [id, request.previousPreparationId] : [id]);
+      // Shutdown can arrive during the lookup, before this request has its own abort controller.
+      if (this.closed) throw new Error('Preparation unavailable.');
+    }
     const running = this.pending.get(id);
     if (running) { await running; return this.propose(request); }
     const previous = this.records.get(id);
@@ -97,6 +104,7 @@ export class BoardPreparation {
       const template = await this.content.exact(request);
       controller.signal.throwIfAborted();
       const related = template ? [] : await this.content.related(request);
+      controller.signal.throwIfAborted();
       stage = 'draft';
       const generated = template?.board ?? await this.provider.prepare!(request, related, controller.signal);
       stage = 'validate';
@@ -124,6 +132,8 @@ export class BoardPreparation {
       const sameSource = prior?.envelope?.boardId === (request.board?.id ?? null) && prior?.envelope?.baseRevision === (request.board?.revision ?? null);
       const signature = (tile: GeneratedBoard['tiles'][number]) => hash({ existingId: tile.existingId, concept: tile.pictureConcept, emoji: tile.emoji, options: tile.pictureOptions });
       const resolveStart = Date.now();
+      await this.content.loadPictures(proposal);
+      controller.signal.throwIfAborted();
       await Promise.all(proposal.tiles.map(async (tile, index) => {
         const concept = tile.pictureConcept!;
         const mode = tile.pictureOptions?.mode ?? proposal.picturePolicy?.mode ?? defaultPicturePolicy.mode;
@@ -270,7 +280,11 @@ export class BoardPreparation {
     }
   }
   /** Read aggregate status without starting new work or exposing another board's context. */
-  async status(id: string): Promise<PictureBatch | null> { await this.ready; return uuid.test(id) ? structuredClone(this.records.get(id)?.batch ?? null) : null; }
+  async status(id: string): Promise<PictureBatch | null> {
+    await this.ready;
+    if (this.storage.shared) await this.restore([id]);
+    return uuid.test(id) ? structuredClone(this.records.get(id)?.batch ?? null) : null;
+  }
   /** Keep a durable worker request alive until all preparation work has settled; abort cancels its draft. */
   async drain(id: string, signal: AbortSignal): Promise<void> {
     const cancel = () => { void this.cancel(id); };
@@ -281,6 +295,7 @@ export class BoardPreparation {
   /** Cancel by known request ID, including requests whose proposal has not returned yet. */
   async cancel(id: string): Promise<PictureBatch | null> {
     await this.ready; if (!uuid.test(id)) return null;
+    if (this.storage.shared) await this.restore([id]);
     let record = this.records.get(id);
     if (!record) { record = { fingerprint: '', batch: { id, state: 'cancelled', tiles: [] } }; this.records.set(id, record); }
     if (record.batch.state === 'working') { record.batch.state = 'cancelled'; this.active.get(id)?.abort(); }
