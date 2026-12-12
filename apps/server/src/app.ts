@@ -1,5 +1,5 @@
 /**
- * @file Configures Fastify request guards and structured admission feedback, then mounts AI, account, media, and web routes.
+ * @file Configures Fastify request guards and decoded media authorization and structured admission feedback, then mounts AI, account, media, and web routes.
  */
 
 import Fastify, { LogController } from 'fastify';
@@ -22,7 +22,7 @@ import { checkDatabase } from './database';
 import { accountRoutes } from './accounts/routes';
 import { type BoardPreparation } from './board-preparation';
 import { AccountError } from './accounts/store';
-import { hostingRoutes, type HostedServices } from './hosting/api';
+import { authorizeMedia, hostingRoutes, type HostedServices } from './hosting/api';
 import { JobAdmissionError } from './hosting/jobs';
 
 export interface ServerOptions { provider: AiProvider | null; preparation?: BoardPreparation; accounts?: Accounts; auth?: IdentityService; database?: Pool; secureCookies?: boolean; speechCache?: SpeechCache; pictures?: PictureJobs; origins?: string[]; webRoot?: string; maxConcurrent?: number; logger?: boolean;
@@ -96,9 +96,12 @@ export async function createServer(options: ServerOptions) {
   });
   app.get<{ Params: { file: string } }>('/api/pictures/assets/:file', async (request, reply) => {
     const match = /^([a-f0-9]{64})\.png$/.exec(request.params.file);
-    const bytes = match && await options.pictures?.read(match[1]);
+    if (!match) return reply.code(404).send({ error: 'Picture unavailable.' });
+    const grant = options.hosting ? await authorizeMedia(options.hosting, request, 'pictures', request.params.file) : 'public';
+    if (!grant) return reply.code(404).send({ error: 'Media unavailable.' });
+    const bytes = await options.pictures?.read(match[1]);
     if (!bytes) return reply.code(404).send({ error: 'Picture unavailable.' });
-    return reply.header('Cache-Control', 'private, max-age=31536000, immutable').header('X-Content-Type-Options', 'nosniff').type('image/png').send(bytes);
+    return reply.header('Cache-Control', grant === 'owner' ? 'no-store' : 'private, max-age=31536000, immutable').header('X-Content-Type-Options', 'nosniff').type('image/png').send(bytes);
   });
   app.post('/api/pictures/analyze', aiLimits, async (request, reply) => {
     const parsed = pictureAnalysisRequestSchema.safeParse(request.body);
@@ -147,9 +150,12 @@ export async function createServer(options: ServerOptions) {
   });
   app.get<{ Params: { file: string } }>('/api/speech/:file', async (request, reply) => {
     const match = /^([a-f0-9]{64})\.wav$/.exec(request.params.file);
-    const audio = match && await options.speechCache?.read(match[1]);
+    if (!match) return reply.code(404).send({ error: 'Audio not found. Generate it again from the tile editor.' });
+    const grant = options.hosting ? await authorizeMedia(options.hosting, request, 'speech', request.params.file) : 'public';
+    if (!grant) return reply.code(404).send({ error: 'Media unavailable.' });
+    const audio = await options.speechCache?.read(match[1]);
     if (!audio) return reply.code(404).send({ error: 'Audio not found. Generate it again from the tile editor.' });
-    return reply.header('Cache-Control', 'private, max-age=31536000, immutable').header('X-Content-Type-Options', 'nosniff').type('audio/wav').send(audio);
+    return reply.header('Cache-Control', grant === 'owner' ? 'no-store' : 'private, max-age=31536000, immutable').header('X-Content-Type-Options', 'nosniff').type('audio/wav').send(audio);
   });
   app.post('/api/boards/propose', { ...aiLimits, bodyLimit: 512 * 1024 }, async (request, reply) => {
     const parsed = proposalRequestSchema.safeParse(request.body);
