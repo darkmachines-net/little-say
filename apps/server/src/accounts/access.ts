@@ -1,4 +1,4 @@
-/** @file Enforces registered-account ownership and browser CSRF enforcement; only backups require verified email. */
+/** @file Enforces registered-account ownership and single-read browser CSRF validation; only backups require verified email. */
 import { type FastifyRequest } from 'fastify';
 import { Accounts, AccountError } from './store';
 import { type IdentityService } from './firebase';
@@ -16,8 +16,8 @@ export class AccountAccess {
   async verify(request: FastifyRequest, verified = false) {
     const bearer = bearerToken(request), cookie = sessionCookie(request);
     if (!bearer && !cookie) throw new AccountError('Your session expired. Sign in again. Your local boards are safe.', 401);
-    if (!bearer && request.method !== 'GET') await this.accounts.checkCsrf(cookie, request.headers['x-little-say-csrf']);
-    const identity = await this.auth.verify(bearer ?? await this.accounts.checkCookie(cookie), !bearer);
+    const token = bearer ?? await this.accounts.checkCookie(cookie, request.method === 'GET' ? undefined : { csrf: request.headers['x-little-say-csrf'] });
+    const identity = await this.auth.verify(token, !bearer);
     if (!identity.providers.length) throw new AccountError('Sign in with a registered account.', 401);
     const account = await this.accounts.find(identity);
     if (request.headers['x-little-say-account'] && request.headers['x-little-say-account'] !== account.id) throw new AccountError('The account changed. Sign in again.', 401);
