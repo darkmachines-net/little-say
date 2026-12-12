@@ -1,6 +1,7 @@
-# Requests manual development clients and previews from the same package-pinned toolkit as Release.
+# Prepare both platforms on master and keep manual branch previews isolated.
 name: Development
 on:
+  push: { branches: [master] }
   workflow_dispatch:
     inputs:
       operation: { description: 'Build a dev client with a preview, or update an existing client', type: choice, options: [build, update], default: build, required: true }
@@ -9,7 +10,7 @@ on:
 permissions: { contents: read }
 jobs:
   development:
-    uses: darkmachines-net/expo-release-template/.github/workflows/development.yml@863743087e3012bbc35ca783b58ccceb63110055
+    uses: darkmachines-net/expo-release-template/.github/workflows/development.yml@911463467ce97eb5b026c05319a0e6be1ccd2f8b
     permissions: { contents: read, deployments: write }
-    with: { operation: '${{ inputs.operation }}', platform: '${{ inputs.platform }}', source: '${{ inputs.source }}' }
+    with: { operation: '${{ inputs.operation || ''build'' }}', platform: '${{ inputs.platform || ''android'' }}', source: '${{ inputs.source }}' }
     secrets: inherit

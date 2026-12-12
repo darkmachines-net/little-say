@@ -1,4 +1,4 @@
-/** @file Verify metadata stamping, native compatibility, and beta delivery with the shared release engine. */
+/** @file Verify tracked prompt inputs, metadata stamping, native compatibility, and beta delivery with the shared release engine. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ test('the real Expo SDK ignores stamped versions but retains native compatibilit
   const platforms=['android','ios'];
   const fingerprint=(platform,profile='production')=>JSON.parse(execFileSync(process.execPath,['-e',
     'require(process.argv[1]).createFingerprintAsync(process.cwd(),{platforms:[process.argv[2]],silent:true}).then(x=>console.log(JSON.stringify(x)))',sdk,platform],
-    {cwd:app,env:{...sourceEnvironment(config.profiles[profile].publicEnvironment),EAS_BUILD_PLATFORM:platform,EAS_BUILD_PROFILE:profile},encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024}));
+    {cwd:app,env:{...sourceEnvironment(JSON.parse(fs.readFileSync(path.join(app,'eas.json'))).build[profile].env),EAS_BUILD_PLATFORM:platform,EAS_BUILD_PROFILE:profile},encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024}));
   const before=Object.fromEntries(platforms.map(p=>[p,fingerprint(p)]));
   const originals=new Map([...config.metadataFiles,'apps/mobile/eas.json'].map(file=>[file,fs.readFileSync(path.join(root,file))]));
   try {
@@ -62,7 +62,7 @@ test('the real Expo SDK ignores stamped versions but retains native compatibilit
 
 test('configured identity, approval environments and destinations remain explicit', () => {
   assert.equal(config.schemaVersion,3);assert.equal(config.server.deployment.provider,'gcp');assert.equal(config.server.deployment.api,'little-say-api');
-  assert.ok(config.profiles.production.approvalEnvironment);assert.equal(config.profiles.production.deployEnvironment,'gcp-production');
+  assert.ok(config.profiles.production.approvalEnvironment);assert.equal(config.deployEnvironment,'gcp-production');
   const eas=JSON.parse(fs.readFileSync(path.join(root,'apps/mobile/eas.json')));
   assert.equal(eas.cli.version,'25.3.0');
   assert.equal(eas.cli.appVersionSource,'remote');
@@ -75,7 +75,7 @@ test('configured identity, approval environments and destinations remain explici
     assert.equal(eas.submit[profile].ios.ascAppId,'6826487372');
   }
   assert.equal(config.profiles.beta.approvalEnvironment,'internal');
-  assert.equal(config.profiles.beta.environment,'preview');assert.equal(eas.build.beta.channel,'beta');
+  assert.equal(eas.build.beta.environment,'preview');assert.equal(eas.build.beta.channel,'beta');
   assert.deepEqual(eas.submit.beta.android,{track:'internal',releaseStatus:'completed'});
   assert.deepEqual(eas.submit.production.android,{track:'production',releaseStatus:'draft'});
 });
@@ -94,4 +94,26 @@ test('beta native releases submit both platforms while compatible OTA releases s
   const ota=selectRelease(releaseConfig,'beta',observation,history);
   assert.equal(ota.native,false);assert.equal(ota.bump,'patch');assert.deepEqual(ota.ota,['android','ios']);
   assert.ok(ota.operations.every(operation=>!operation.includes('/submit/')));
+});
+
+test('prompt-only edits and root build files reach the intended release components', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'little-inputs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+  git('commit', '-q', '--allow-empty', '-m', 'base', '--author=Test <test@example.invalid>', '--no-gpg-sign');
+  const inspect = () => JSON.parse(execFileSync(process.execPath, config.hook.slice(1), { cwd: root, encoding: 'utf8',
+    input: JSON.stringify({ action: 'inspect', root: dir, source: 'HEAD', config }) }));
+  let before = inspect();
+  for (const file of ['prompts/shared/demo.json', 'prompts/server/demo.json', 'tsconfig.base.json', 'package.json', '.dockerignore']) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), '{}');
+    git('add', '-f', file);
+    git('commit', '-qm', file);
+    const after = inspect();
+    assert.notEqual(after.server, before.server, file);
+    for (const platform of ['android', 'ios']) assert.equal(after.js[platform] !== before.js[platform], !file.includes('server') && file !== '.dockerignore', file);
+    before = after;
+  }
+  assert.equal(config.server.deployment.noStoreApi, true);
 });
