@@ -1,10 +1,11 @@
-/** @file Verifies native asset saves wait for asynchronous file writes, never index failed writes, and prune unreferenced speech assets. */
+/** @file Verifies native asset saves wait for asynchronous file writes, never index failed writes, and batch scoped speech reads and pruning. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { pruneSpeech, savePictureAsset, saveSpeechAsset, writeSyncAsset } from './storage';
+import { loadSpeechAssets, pruneSpeech, savePictureAsset, saveSpeechAsset, writeSyncAsset } from './storage';
 
 const native = vi.hoisted(() => ({ write: vi.fn(), run: vi.fn(), getAll: vi.fn(), deleteFile: vi.fn(), files: [] as { name: string }[], audio: vi.fn(), picture: vi.fn() }));
-vi.mock('expo-sqlite', () => ({ openDatabaseAsync: async () => ({ execAsync: vi.fn(), runAsync: native.run, getAllAsync: native.getAll }) }));
+vi.mock('expo-sqlite', () => ({ openDatabaseAsync: async () => ({ execAsync: vi.fn(), runAsync: native.run, getAllAsync: native.getAll,
+  withExclusiveTransactionAsync: async (action: (tx: object) => Promise<void>) => action({ runAsync: native.run, getAllAsync: native.getAll }) }) }));
 vi.mock('expo-file-system/legacy', () => ({ documentDirectory: 'file:///documents/' }));
 vi.mock('expo-file-system', () => {
   class MockFile {
@@ -67,12 +68,22 @@ describe('native asset write completion', () => {
     expect(native.run).not.toHaveBeenCalled();
   });
 
+  it('skips empty speech requests and bounds lookup parameters for large libraries', async () => {
+    native.getAll.mockResolvedValue([]);
+    await loadSpeechAssets(new Set());
+    expect(native.getAll).not.toHaveBeenCalled();
+    const keys = Array.from({ length: 801 }, (_, i) => String(i));
+    await loadSpeechAssets(new Set(keys));
+    expect(native.getAll).toHaveBeenCalledTimes(3);
+    expect(native.getAll.mock.calls.flatMap(call => call[1])).toEqual(keys);
+  });
+
   it('prunes speech index rows and wav files not retained by active boards', async () => {
     const keepId = 'b'.repeat(64), dropId = 'c'.repeat(64);
     native.getAll.mockResolvedValue([{ key: '["Keep","en"]', asset_id: keepId }, { key: '["Drop","en"]', asset_id: dropId }]);
     native.files = [{ name: `${keepId}.wav` }, { name: `${dropId}.wav` }];
     await pruneSpeech(new Set(['["Keep","en"]']));
-    expect(native.run).toHaveBeenCalledWith('DELETE FROM speech WHERE key = ?', '["Drop","en"]');
+    expect(native.run).toHaveBeenCalledWith('DELETE FROM speech WHERE key IN (?)', ['["Drop","en"]']);
     expect(native.deleteFile).toHaveBeenCalledTimes(1);
     expect(native.deleteFile).toHaveBeenCalledWith(`${dropId}.wav`);
   });
