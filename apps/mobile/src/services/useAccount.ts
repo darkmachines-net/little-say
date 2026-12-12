@@ -1,4 +1,4 @@
-/** @file Isolates local libraries at sign-in and coordinates starter boards, backups, and throttled refresh. */
+/** @file Isolates local libraries at sign-in and coordinates starter boards, backups, scoped speech restoration and throttled refresh. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -32,9 +32,10 @@ function clearAccountLibrary(local: Library): Library {
  * and install starters before entering Home. Restore sign-in and empty libraries,
  * promptly back up edits, and check unchanged libraries at most
  * every 15 minutes after success. Manual refresh bypasses that interval; failures retry while active.
+ * Pass restored speech keys to the playback refresh after durable sync. Account switches reset all clips.
  * Defer transfers during editing/play and keep backup status separate from authentication feedback.
  */
-export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolean, onRestored: (switched?: boolean) => Promise<void>) {
+export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolean, onRestored: (switched?: boolean, keys?: ReadonlySet<string>) => Promise<void>) {
   const [session, setSession] = useState<AccountSession | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,6 +49,7 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
   const [online, setOnline] = useState(() => Platform.OS !== 'web' || navigator.onLine !== false);
   const current = useRef({ store, session, canSync, onRestored, online, needsLogin, syncFailure }); current.current = { store, session, canSync, onRestored, online, needsLogin, syncFailure };
   const lastSync = useRef<{ session: AccountSession; at: number } | null>(null);
+  const restoredSpeech = useRef<{ accountId: string; server: string; keys: Set<string> } | null>(null);
   const operation = useRef<AbortController | null>(null);
   const running = useRef(false);
   const mounted = useRef(true);
@@ -79,9 +81,13 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
     try {
       await libraryStore.flush();
       const start = libraryStore.current.current!;
+      if (restoredSpeech.current?.accountId !== account.account.id || restoredSpeech.current.server !== account.server) {
+        restoredSpeech.current = { accountId: account.account.id, server: account.server, keys: new Set() };
+      }
+      const keys = restoredSpeech.current.keys;
       let snapshot;
       for (let attempt = 0; ; attempt++) {
-        try { snapshot = await syncAccount(start, account, controller.signal); break; }
+        try { snapshot = await syncAccount(start, account, controller.signal, keys); break; }
         catch (e) { if (!(e instanceof ApiError) || e.status !== 409 || attempt === 2) throw e; }
       }
       if (controller.signal.aborted || !mounted.current) return;
@@ -99,7 +105,8 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
           sync: nextSync, pendingOwner: undefined,
           settings: { ...local.settings, activeBoardId: boards.some(board => board.id === local.settings.activeBoardId) ? local.settings.activeBoardId : null } };
       });
-      await current.current.onRestored();
+      await current.current.onRestored(false, keys);
+      restoredSpeech.current = null;
       lastSync.current = { session: account, at: Date.now() };
       setNeedsLogin(false);
     } catch (e) {
@@ -162,6 +169,7 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
     });
     if (store.current.current?.mediaResetPending) {
       await pruneLocalMedia([]);
+      restoredSpeech.current = null;
       await current.current.onRestored(true);
       await store.commit(local => ({ ...local, mediaResetPending: undefined }));
     }
