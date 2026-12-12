@@ -92,15 +92,3 @@ variable "google_ios_client_id" {
   type    = string
   default = ""
 }
-variable "apple_service_id" {
-  type    = string
-  default = ""
-}
-variable "apple_team_id" {
-  type    = string
-  default = ""
-}
-variable "apple_key_id" {
-  type    = string
-  default = ""
-}
