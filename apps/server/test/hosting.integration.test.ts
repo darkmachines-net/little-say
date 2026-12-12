@@ -1,4 +1,4 @@
-/** @file Verifies job limits, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
+/** @file Verifies job limits, bulk media authorization, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { PictureJobs } from '../src/pictures/jobs';
 import { AccountAccess } from '../src/accounts/access';
 import { Jobs } from '../src/hosting/jobs';
 import { readAiLimits } from '../src/hosting/limits';
-import { FileObjects, DatabaseCache, canReadMedia, pruneMedia } from '../src/hosting/storage';
+import { FileObjects, DatabaseCache, canReadMedia, canReviewPictures, pruneMedia } from '../src/hosting/storage';
 import { executeJob, apiCaches } from '../src/hosting/runtime';
 import { createServer } from '../src/app';
 import { testDatabase } from './postgres-fixture';
@@ -63,6 +63,20 @@ it('loads a previous preparation by ID and scopes template and metadata reads', 
     expect(reads).toHaveBeenCalledExactlyOnceWith([`batch-${id}.json`]);
     expect(list).not.toHaveBeenCalled();
   } finally { service.close(); pictures.close(); list.mockRestore(); }
+});
+
+it('checks 24 review cards in one query and rejects any missing or foreign image', async () => {
+  const f = await setup();
+  const cards = Array.from({ length: 24 }, (_, i) => ({ assetId: String(i).padStart(64, '0') }));
+  const keys = cards.map(card => card.assetId + '.png');
+  await f.pool.query("INSERT INTO media_objects(namespace,key,public) SELECT 'pictures',key,key<>$2 FROM unnest($1::text[]) AS key", [keys, keys[0]]);
+  await f.pool.query("INSERT INTO media_grants VALUES ('pictures',$1,$2)", [keys[0], f.alice.id]);
+  const query = vi.spyOn(f.pool, 'query');
+  expect(await canReviewPictures(f.pool, f.alice.id, cards)).toBe(true);
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(await canReviewPictures(f.pool, f.bob.id, cards)).toBe(false);
+  expect(await canReviewPictures(f.pool, f.alice.id, [cards[0], cards[0]])).toBe(true);
+  expect(await canReviewPictures(f.pool, f.alice.id, [{ assetId: 'f'.repeat(64) }])).toBe(false);
 });
 
 it('removes deleted account records and unowned media while retaining another owner and public assets', async () => {
