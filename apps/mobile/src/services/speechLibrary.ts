@@ -1,4 +1,4 @@
-/** @file Tracks account-specific speech assets and reports background preparation, throttling, and connectivity waits. */
+/** @file Refreshes selected account-specific speech assets and reports background preparation, throttling, and connectivity waits. */
 
 import { speechKey } from '@little-say/core/speech';
 import type { SpeechInput, SpeechAsset, Tile } from '@little-say/core';
@@ -8,8 +8,8 @@ export const tileSpeech = (tile: Pick<Tile, 'speech' | 'language'>): SpeechInput
 export type SpeechState = { state: 'missing' | 'preparing' | 'ready' | 'error'; error?: string; asset?: SpeechAsset };
 export type SpeechActivity = { pending: number; state: 'preparing' | 'waiting' | 'offline' };
 type Dependencies = {
-  /** Restore device clips indexed by pronunciation. */
-  load(): Promise<Record<string, SpeechAsset>>;
+  /** Restore all clips or a requested subset of pronunciation keys. */
+  load(keys?: ReadonlySet<string>): Promise<Record<string, SpeechAsset>>;
   /** Submit one synthesis attempt and save its resulting clip. */
   generate(input: SpeechInput, server: string, regenerate: boolean): Promise<SpeechAsset>;
   /** Return the minimum wait in milliseconds only for work rejected before admission. */
@@ -60,11 +60,13 @@ export class SpeechLibrary {
     const pending = [...this.jobs.keys()].filter(key => this.automaticKeys.has(key)).length;
     return { pending, state: this.active ? 'preparing' : this.dependencies.isOnline?.() === false ? 'offline' : 'waiting' };
   }
-  /** Refresh restored clips, discarding the previous account's in-memory index on a switch. */
-  async reload(switched = false) {
+  /** Refresh selected restored clips. Switching accounts always resets and reloads the full index. */
+  async reload(switched = false, keys?: ReadonlySet<string>) {
     await this.ready;
     if (switched) { this.assets = {}; this.errors.clear(); this.changed(); }
-    this.assets = { ...this.assets, ...await this.dependencies.load() };
+    if (!switched && keys?.size === 0) return;
+    const restored = await this.dependencies.load(switched ? undefined : keys);
+    this.assets = { ...this.assets, ...restored };
     this.changed();
   }
   private changed() { this.revision++; this.listeners.forEach(listener => listener()); }

@@ -1,4 +1,4 @@
-/** @file Verifies shared-device isolation, durable starter installation, repeat-login preservation, throttled backups, recovery, and account gates. */
+/** @file Verifies shared-device isolation, durable starter installation, repeat-login preservation, throttled backups, speech refresh across retries, and account gates. */
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -64,6 +64,17 @@ it('automatically backs up a restored account even if old metadata had backup pa
   await mount({ ...session, backupEnabled: false } as AccountSession); await advance();
   expect(mocks.sync).toHaveBeenCalledOnce(); expect(mocks.restored).toHaveBeenCalledOnce();
   expect(library.sync?.accountId).toBe(session.account.id);
+});
+
+it('refreshes keys written before a revision conflict when the retry succeeds', async () => {
+  mocks.sync.mockImplementationOnce(async (_library, _account, _signal, keys: Set<string>) => {
+    keys.add('restored-key');
+    throw new ApiError('Conflict', 409);
+  });
+  await mount();
+  await advance();
+  expect(mocks.sync).toHaveBeenCalledTimes(2);
+  expect(mocks.restored).toHaveBeenCalledExactlyOnceWith(false, new Set(['restored-key']));
 });
 
 it('starts backup after sign-in without a separate action and stops after sign-out', async () => {
