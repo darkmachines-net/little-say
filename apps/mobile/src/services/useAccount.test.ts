@@ -351,6 +351,19 @@ it('clears another account’s local library before restoring a returning accoun
   expect(library.sync?.accountId).toBe(accountB.account.id);
 });
 
+it('retries interrupted media cleanup before accepting the new session', async () => {
+  library.pendingOwner = { accountId: 'previous', server: session.server };
+  mocks.prune.mockRejectedValueOnce(new Error('Storage unavailable'));
+  await mount(null);
+  await act(async () => { await expect(controller.authenticate('login', '', '')).rejects.toThrow('Storage unavailable'); });
+  expect(library.mediaResetPending).toBe(true);
+  expect(mocks.save).not.toHaveBeenCalled();
+  await act(async () => controller.authenticate('login', '', ''));
+  expect(mocks.prune).toHaveBeenCalledTimes(2);
+  expect(library.mediaResetPending).toBeUndefined();
+  expect(controller.session).toEqual(session);
+});
+
 it('preserves local offline edits when the same account signs out and signs back in', async () => {
   const editedBoard = { ...library.boards[0], title: 'Offline edit before sign-out', revision: 2 };
   library = {

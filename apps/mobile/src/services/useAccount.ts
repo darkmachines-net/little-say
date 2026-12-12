@@ -22,7 +22,7 @@ function clearAccountLibrary(local: Library): Library {
     boardCreationDraft: undefined,
     boardLastPlayedAt: {},
     favoriteBoardIds: [],
-    sync: undefined, pendingOwner: undefined,
+    sync: undefined, pendingOwner: undefined, mediaResetPending: true,
     settings: { ...local.settings, activeBoardId: null, boardLanguages: {} },
   };
 }
@@ -41,7 +41,7 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [expiredSession, setNeedsLogin] = useState(false);
-  const needsLogin = expiredSession || Boolean(session && store.library && ownedByOtherAccount(store.library, session.account.id, session.server));
+  const needsLogin = expiredSession || Boolean(session && store.library && (store.library.mediaResetPending || ownedByOtherAccount(store.library, session.account.id, session.server)));
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncFailure, setSyncFailure] = useState<{ message: string; offline: boolean } | null>(null);
@@ -150,10 +150,8 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
   };
   const remember = async ({ starterSnapshot, ...value }: AccountSession & { starterSnapshot?: SyncSnapshot }) => {
     const pendingOwner = { accountId: value.account.id, server: value.server };
-    let switched = false;
     await store.commit(local => {
-      switched = ownedByOtherAccount(local, value.account.id, value.server);
-      if (switched) local = clearAccountLibrary(local);
+      if (ownedByOtherAccount(local, value.account.id, value.server)) local = clearAccountLibrary(local);
       if (!starterSnapshot) return local.sync ? local : { ...local, pendingOwner };
       // This acknowledgement also remembers local deletions before email verification. A repeated
       // login must not reinstall starters or replace newer edits with the initial server snapshot.
@@ -162,9 +160,10 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
         boards: mergeBoards([], local.boards, starterSnapshot.boards, () => Crypto.randomUUID()),
         sync: { accountId: value.account.id, server: value.server, snapshot: starterSnapshot, savedAt: new Date().toISOString() } };
     });
-    if (switched) {
+    if (store.current.current?.mediaResetPending) {
       await pruneLocalMedia([]);
       await current.current.onRestored(true);
+      await store.commit(local => ({ ...local, mediaResetPending: undefined }));
     }
     await saveAccountSession(value); current.current.session = value; setSession(value); setNeedsLogin(false); setSyncFailure(null);
   };

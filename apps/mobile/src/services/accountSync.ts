@@ -45,7 +45,7 @@ export function ownedByOtherAccount(library: Library, accountId: string, server:
   const owner = library.sync ?? library.pendingOwner;
   return Boolean(owner && (owner.accountId !== accountId || owner.server !== server));
 }
-/** Prune local photos, illustrations, and speech files not referenced by the retained boards. */
+/** Prune unreferenced media. Propagate storage failures so sign-in can retry before showing private data. */
 export async function pruneLocalMedia(boards: Board[]) {
   const required = boardAssetKeys(boards);
   const photos = new Set<string>();
@@ -56,9 +56,9 @@ export async function pruneLocalMedia(boards: Board[]) {
     else if (kind === 'picture') pictures.add(id);
   }
   await Promise.all([
-    storage.pruneAssets(photos).catch(() => {}),
-    storage.prunePictures(pictures).catch(() => {}),
-    storage.pruneSpeech(required.speech).catch(() => {}),
+    storage.pruneAssets(photos),
+    storage.prunePictures(pictures),
+    storage.pruneSpeech(required.speech),
   ]);
 }
 /** Upload missing local assets, restore missing remote files, and commit a revision-checked complete backup. */
