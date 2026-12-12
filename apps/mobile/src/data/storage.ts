@@ -1,4 +1,4 @@
-/** @file Owns offline native library and media storage using SQLite indexes and app document files. */
+/** @file Owns offline native library storage and account-switch media cleanup using SQLite indexes and app document files. */
 
 import * as SQLite from 'expo-sqlite';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -62,6 +62,18 @@ export async function pruneAssets(keep: Set<string>): Promise<void> {
   for (const file of await FileSystem.readDirectoryAsync(directory)) {
     if (file.endsWith('.jpg') && !keep.has(file.slice(0, -4))) await FileSystem.deleteAsync(`${directory}${file}`, { idempotent: true });
   }
+}
+/** Delete unreferenced speech index entries and audio files not retained by active boards. */
+export async function pruneSpeech(keep: Set<string>): Promise<void> {
+  const db = await database;
+  const rows = await db.getAllAsync<{ key: string; asset_id: string }>('SELECT key, asset_id FROM speech');
+  const keptIds = new Set<string>();
+  for (const row of rows) {
+    if (keep.has(row.key)) keptIds.add(row.asset_id);
+    else await db.runAsync('DELETE FROM speech WHERE key = ?', row.key);
+  }
+  const folder = new Directory(Paths.document, 'tile-audio'); if (!folder.exists) return;
+  for (const file of folder.list()) if (file instanceof File && file.name.endsWith('.wav') && !keptIds.has(file.name.slice(0, -4))) file.delete();
 }
 /** Restore the speech-key index, skipping invalid IDs and audio files that no longer exist. */
 export async function loadSpeechAssets(): Promise<Record<string, SpeechAsset>> {

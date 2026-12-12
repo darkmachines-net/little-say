@@ -1,4 +1,4 @@
-/** @file Defines persisted library and AI payload schemas, including backward-compatible parsing and revision-safe proposals. */
+/** @file Defines persisted library ownership and AI payload schemas, including backward-compatible parsing and revision-safe proposals. */
 
 import { z } from 'zod';
 import { MAX_PHOTO_ZOOM } from './photo';
@@ -169,6 +169,10 @@ export const librarySchema = z.object({
   // Device usage belongs outside board content, revisions, AI requests, and undo.
   boardLastPlayedAt: z.record(z.string(), z.number().int().nonnegative()).optional(),
   favoriteBoardIds: z.array(z.string().min(1).max(100)).optional(),
+  // Media and library storage commit separately. Retry interrupted account switches before entry.
+  mediaResetPending: z.literal(true).optional(),
+  // Returning accounts can edit before the first successful restore or backup.
+  pendingOwner: z.object({ accountId: z.string(), server: z.string() }).optional(),
   // The acknowledged server snapshot travels atomically with local boards; credentials never do.
   sync: z.object({ accountId: z.string(), server: z.string(), snapshot: syncSnapshotSchema, savedAt: z.string() }).optional(),
 });

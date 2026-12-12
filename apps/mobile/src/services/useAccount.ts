@@ -1,4 +1,4 @@
-/** @file Installs account starters at sign-in and coordinates local backups, throttled refresh, and independent account feedback. */
+/** @file Isolates local libraries at sign-in and coordinates starter boards, backups, and throttled refresh. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -7,25 +7,41 @@ import { mergeBoards, type Library, type AuthConfig, type SyncSnapshot } from '@
 import { type useLibrary } from '../data/useLibrary';
 import { ApiError, backendUrl } from './api';
 import { accountContext, authenticateAccount, resetAccountPassword, signOutAccount, accountDeletionProof, verifyAccountEmail, linkAccountProvider, accountError, socialAuthAvailable, type Provider } from './firebaseAccount';
-import { accountRequest, syncAccount } from './accountSync';
+import { accountRequest, ownedByOtherAccount, pruneLocalMedia, syncAccount } from './accountSync';
 import { loadAccountSession, saveAccountSession, type AccountSession } from './accountSession';
 import { accountBackupState, backupConnectionFailure } from './accountBackup';
 
 const remoteRefreshInterval = 15 * 60 * 1000;
 
+function clearAccountLibrary(local: Library): Library {
+  return {
+    ...local,
+    boards: [],
+    setup: undefined,
+    creationDraft: undefined,
+    boardCreationDraft: undefined,
+    boardLastPlayedAt: {},
+    favoriteBoardIds: [],
+    sync: undefined, pendingOwner: undefined, mediaResetPending: true,
+    settings: { ...local.settings, activeBoardId: null, boardLanguages: {} },
+  };
+}
+
 /**
- * Durably install new-account starters before entering Home, restore sign-in and empty libraries,
+ * Bind local edits to their owner, require reauthentication after a session/library mismatch,
+ * and install starters before entering Home. Restore sign-in and empty libraries,
  * promptly back up edits, and check unchanged libraries at most
  * every 15 minutes after success. Manual refresh bypasses that interval; failures retry while active.
  * Defer transfers during editing/play and keep backup status separate from authentication feedback.
  */
-export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolean, onRestored: () => Promise<void>) {
+export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolean, onRestored: (switched?: boolean) => Promise<void>) {
   const [session, setSession] = useState<AccountSession | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [needsLogin, setNeedsLogin] = useState(false);
+  const [expiredSession, setNeedsLogin] = useState(false);
+  const needsLogin = expiredSession || Boolean(session && store.library && (store.library.mediaResetPending || ownedByOtherAccount(store.library, session.account.id, session.server)));
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncFailure, setSyncFailure] = useState<{ message: string; offline: boolean } | null>(null);
@@ -74,9 +90,13 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
       while (!current.current.canSync && !initialRestore && !controller.signal.aborted) await new Promise(resolve => setTimeout(resolve, 250));
       if (controller.signal.aborted) return;
       await libraryStore.mergeSync((local: Library) => {
+        const nextSync = { accountId: account.account.id, server: account.server, snapshot, savedAt: new Date().toISOString() };
+        if (ownedByOtherAccount(local, account.account.id, account.server)) {
+          throw new Error('The account changed during backup. Sign in again.');
+        }
         const boards = mergeBoards(start.boards, local.boards, snapshot.boards, () => Crypto.randomUUID());
         return { ...local, boards, ...(boards.length ? { setup: undefined } : {}),
-          sync: { accountId: account.account.id, server: account.server, snapshot, savedAt: new Date().toISOString() },
+          sync: nextSync, pendingOwner: undefined,
           settings: { ...local.settings, activeBoardId: boards.some(board => board.id === local.settings.activeBoardId) ? local.settings.activeBoardId : null } };
       });
       await current.current.onRestored();
@@ -129,14 +149,22 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
     finally { running.current = false; setBusy(false); }
   };
   const remember = async ({ starterSnapshot, ...value }: AccountSession & { starterSnapshot?: SyncSnapshot }) => {
-    if (starterSnapshot) await store.commit(local => {
+    const pendingOwner = { accountId: value.account.id, server: value.server };
+    await store.commit(local => {
+      if (ownedByOtherAccount(local, value.account.id, value.server)) local = clearAccountLibrary(local);
+      if (!starterSnapshot) return local.sync ? local : { ...local, pendingOwner };
       // This acknowledgement also remembers local deletions before email verification. A repeated
       // login must not reinstall starters or replace newer edits with the initial server snapshot.
       if (local.sync?.accountId === value.account.id && local.sync.server === value.server) return local;
-      return { ...local, setup: undefined,
+      return { ...local, setup: undefined, pendingOwner: undefined,
         boards: mergeBoards([], local.boards, starterSnapshot.boards, () => Crypto.randomUUID()),
         sync: { accountId: value.account.id, server: value.server, snapshot: starterSnapshot, savedAt: new Date().toISOString() } };
     });
+    if (store.current.current?.mediaResetPending) {
+      await pruneLocalMedia([]);
+      await current.current.onRestored(true);
+      await store.commit(local => ({ ...local, mediaResetPending: undefined }));
+    }
     await saveAccountSession(value); current.current.session = value; setSession(value); setNeedsLogin(false); setSyncFailure(null);
   };
   const prepare = async () => {

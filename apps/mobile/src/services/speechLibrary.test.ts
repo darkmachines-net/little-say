@@ -1,5 +1,5 @@
 /**
- * @file Verifies speech caching, queue priority, admission cooldowns, and obsolete job cancellation.
+ * @file Verifies speech cache isolation, queue priority, admission cooldowns, and obsolete job cancellation.
  */
 
 import { starterLibrary } from '../../../../tests/fixtures/library';
@@ -17,6 +17,14 @@ describe('background audio preparation', () => {
     const library = new SpeechLibrary({ load: async () => ({ [speechKey(tileSpeech(tile))]: clip }), generate });
     await library.prepare([tile, { ...tile, id: 'duplicate' }], 'server');
     expect(library.asset(tile)).toEqual(clip); expect(generate).not.toHaveBeenCalled();
+  });
+  it('drops in-memory clips pruned during an account switch', async () => {
+    const load = vi.fn().mockResolvedValueOnce({ [speechKey(tileSpeech(tile))]: clip }).mockResolvedValue({});
+    const library = new SpeechLibrary({ load, generate: vi.fn() });
+    await library.prepare([tile], 'server');
+    expect(library.asset(tile)).toEqual(clip);
+    await library.reload(true);
+    expect(library.asset(tile)).toBeUndefined();
   });
   it('runs at most two jobs, deduplicates words, and prepares without blocking on synthesis', async () => {
     const release: ((asset: SpeechAsset) => void)[] = [];

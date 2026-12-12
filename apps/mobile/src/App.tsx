@@ -1,5 +1,5 @@
 /**
- * @file Composes signed-in library, playback, editing, and parent-facing background activity.
+ * @file Resets transient state across accounts and composes the signed-in library, playback, editing, and parent-facing background activity.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -62,7 +62,14 @@ function Application() {
   const finishTransition = useCallback(() => setTransition(null), []);
   const [updateReady, setUpdateReady] = useState(false);
   const history = useBoardHistory();
-  const account = useAccount(store, !draftRoute.route && !selectedId && !store.library?.settings.activeBoardId, () => audio.reload());
+  const account = useAccount(store, !draftRoute.route && !selectedId && !store.library?.settings.activeBoardId, async switched => {
+    if (switched) {
+      updateDraft(null); setSelectedId(null); setTransition(null); setSoundCheck(null); setReturnBoardId(null);
+      for (const id of Object.keys(history.entries)) history.forget(id);
+      previewQueue.stop();
+    }
+    await audio.reload(switched);
+  });
   const requiresAccount = !account.session || account.needsLogin;
   const settingsRoute = useSettingsRoute(account.busy && !account.syncing && !requiresAccount);
   const accountRoute = useAccountRoute();
