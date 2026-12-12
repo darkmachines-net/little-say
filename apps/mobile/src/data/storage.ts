@@ -1,4 +1,4 @@
-/** @file Owns offline native library storage and account-switch media cleanup using SQLite indexes and app document files. */
+/** @file Owns offline native library storage and account-switch media cleanup using scoped SQLite indexes and app document files. */
 
 import * as SQLite from 'expo-sqlite';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -63,21 +63,48 @@ export async function pruneAssets(keep: Set<string>): Promise<void> {
     if (file.endsWith('.jpg') && !keep.has(file.slice(0, -4))) await FileSystem.deleteAsync(`${directory}${file}`, { idempotent: true });
   }
 }
+// Limit bound parameters so large libraries also work on older SQLite builds.
+const keyBatchSize = 400;
+type SpeechRow = { key: string; asset_id: string };
+async function speechRows(keys?: ReadonlySet<string>) {
+  const db = await database;
+  if (!keys) return db.getAllAsync<SpeechRow>('SELECT key, asset_id FROM speech');
+  const rows: SpeechRow[] = [], names = [...keys];
+  for (let i = 0; i < names.length; i += keyBatchSize) {
+    const group = names.slice(i, i + keyBatchSize);
+    rows.push(...await db.getAllAsync<SpeechRow>(`SELECT key, asset_id FROM speech WHERE key IN (${group.map(() => '?').join(',')})`, group));
+  }
+  return rows;
+}
+
+async function indexSpeech(key: string, id: string) {
+  await (await database).runAsync(`INSERT INTO speech (key, asset_id) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET asset_id = excluded.asset_id WHERE speech.asset_id <> excluded.asset_id`, key, id);
+}
+
 /** Delete unreferenced speech index entries and audio files not retained by active boards. */
 export async function pruneSpeech(keep: Set<string>): Promise<void> {
   const db = await database;
-  const rows = await db.getAllAsync<{ key: string; asset_id: string }>('SELECT key, asset_id FROM speech');
   const keptIds = new Set<string>();
-  for (const row of rows) {
-    if (keep.has(row.key)) keptIds.add(row.asset_id);
-    else await db.runAsync('DELETE FROM speech WHERE key = ?', row.key);
-  }
+  await db.withExclusiveTransactionAsync(async tx => {
+    if (!keep.size) { await tx.runAsync('DELETE FROM speech'); return; }
+    const rows = await tx.getAllAsync<SpeechRow>('SELECT key, asset_id FROM speech');
+    const drop: string[] = [];
+    for (const row of rows) {
+      if (keep.has(row.key)) keptIds.add(row.asset_id);
+      else drop.push(row.key);
+    }
+    for (let i = 0; i < drop.length; i += keyBatchSize) {
+      const group = drop.slice(i, i + keyBatchSize);
+      await tx.runAsync(`DELETE FROM speech WHERE key IN (${group.map(() => '?').join(',')})`, group);
+    }
+  });
   const folder = new Directory(Paths.document, 'tile-audio'); if (!folder.exists) return;
   for (const file of folder.list()) if (file instanceof File && file.name.endsWith('.wav') && !keptIds.has(file.name.slice(0, -4))) file.delete();
 }
-/** Restore the speech-key index, skipping invalid IDs and audio files that no longer exist. */
-export async function loadSpeechAssets(): Promise<Record<string, SpeechAsset>> {
-  const rows = await (await database).getAllAsync<{ key: string; asset_id: string }>('SELECT key, asset_id FROM speech');
+/** Restore all or selected speech keys, skipping invalid IDs and missing native files. */
+export async function loadSpeechAssets(keys?: ReadonlySet<string>): Promise<Record<string, SpeechAsset>> {
+  const rows = await speechRows(keys);
   const assets: Record<string, SpeechAsset> = {};
   for (const row of rows) {
     if (!speechAssetIdSchema.safeParse(row.asset_id).success) continue;
@@ -96,7 +123,7 @@ export async function saveSpeechAsset(key: string, id: string, url: string): Pro
   directory.create({ intermediates: true, idempotent: true });
   const file = new File(directory, `${id}.wav`);
   if (!file.exists) await file.write(await downloadAudio(url));
-  await (await database).runAsync('INSERT INTO speech (key, asset_id) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET asset_id = excluded.asset_id', key, id);
+  await indexSpeech(key, id);
   return { id, uri: file.uri };
 }
 
@@ -116,5 +143,5 @@ export async function writeSyncAsset(asset: SyncAsset, bytes: Uint8Array): Promi
   folder.create({ intermediates: true, idempotent: true });
   const extension = asset.kind === 'photo' ? 'jpg' : asset.kind === 'picture' ? 'png' : 'wav';
   await new File(folder, `${asset.id}.${extension}`).write(bytes);
-  if (asset.kind === 'speech') await (await database).runAsync('INSERT INTO speech (key, asset_id) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET asset_id = excluded.asset_id', asset.key!, asset.id);
+  if (asset.kind === 'speech') await indexSpeech(asset.key!, asset.id);
 }

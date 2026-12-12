@@ -1,4 +1,4 @@
-/** @file Opens browser storage and prunes media on account switches; focused schema imports keep public previews free of editor catalogs and IndexedDB side effects. */
+/** @file Batches IndexedDB speech reads and account-switch media pruning; focused schema imports keep public previews free of editor catalogs and IndexedDB side effects. */
 
 import { openDB } from 'idb';
 import { migrateLibrary, syncAssetSchema } from '@little-say/core/schema';
@@ -56,22 +56,32 @@ export async function pictureUri(id: string): Promise<string | null> {
   const blob = await (await getDatabase()).get('pictures', id) as Blob | undefined; if (!blob) return null;
   const uri = URL.createObjectURL(blob); pictureUrls.set(id, uri); return uri;
 }
-/** Prune unreferenced PNG blobs and revoke their URLs; retained IDs must include drafts and undo. */
-export async function prunePictures(keep: Set<string>): Promise<void> {
-  const db = await getDatabase();
-  for (const key of await db.getAllKeys('pictures')) if (!keep.has(String(key))) {
-    await db.delete('pictures', key);
-    const uri = pictureUrls.get(String(key)); if (uri) URL.revokeObjectURL(uri); pictureUrls.delete(String(key));
+async function pruneImages(store: 'photos' | 'pictures', keep: Set<string>, cache: Map<string, string>) {
+  const tx = (await getDatabase()).transaction(store, 'readwrite');
+  const removed: string[] = [];
+  await Promise.all([tx.done, (async () => {
+    let cursor = await tx.store.openKeyCursor();
+    while (cursor) {
+      if (!keep.has(String(cursor.key))) {
+        await tx.store.delete(cursor.key);
+        removed.push(String(cursor.key));
+      }
+      cursor = await cursor.continue();
+    }
+  })()]);
+  for (const key of removed) {
+    const url = cache.get(key);
+    if (url) URL.revokeObjectURL(url);
+    cache.delete(key);
   }
 }
-/** Delete unreferenced photo blobs and revoke their cached object URLs. */
+/** Prune unreferenced PNG blobs and revoke their URLs only after commit. */
+export async function prunePictures(keep: Set<string>): Promise<void> {
+  await pruneImages('pictures', keep, pictureUrls);
+}
+/** Delete unreferenced photo blobs and revoke their URLs only after commit. */
 export async function pruneAssets(keep: Set<string>): Promise<void> {
-  const db = await getDatabase();
-  for (const id of await db.getAllKeys('photos')) if (!keep.has(String(id))) {
-    await db.delete('photos', id);
-    const uri = urls.get(String(id)); if (uri) URL.revokeObjectURL(uri);
-    urls.delete(String(id));
-  }
+  await pruneImages('photos', keep, urls);
 }
 const audioUrls = new Map<string, string>();
 function audioAsset(id: string, blob: Blob): SpeechAsset {
@@ -81,22 +91,43 @@ function audioAsset(id: string, blob: Blob): SpeechAsset {
 }
 /** Delete unreferenced speech blobs and revoke unused object URLs. */
 export async function pruneSpeech(keep: Set<string>): Promise<void> {
-  const db = await getDatabase();
+  const tx = (await getDatabase()).transaction('speech', 'readwrite');
   const keptIds = new Set<string>();
-  for (const key of await db.getAllKeys('speech')) {
-    const record = await db.get('speech', key) as { id?: string } | undefined;
-    if (keep.has(String(key))) { if (record?.id) keptIds.add(record.id); }
-    else await db.delete('speech', key);
-  }
-  for (const [id, uri] of [...audioUrls.entries()]) if (!keptIds.has(id)) { URL.revokeObjectURL(uri); audioUrls.delete(id); }
+  await Promise.all([tx.done, (async () => {
+    if (!keep.size) { await tx.store.clear(); return; }
+    let cursor = await tx.store.openCursor();
+    while (cursor) {
+      if (keep.has(String(cursor.key))) {
+        if (cursor.value?.id) keptIds.add(cursor.value.id);
+      } else await cursor.delete();
+      cursor = await cursor.continue();
+    }
+  })()]);
+  for (const [id, uri] of audioUrls) if (!keptIds.has(id)) { URL.revokeObjectURL(uri); audioUrls.delete(id); }
 }
-/** Restore valid cached speech blobs as playable object URLs indexed by speech key. */
-export async function loadSpeechAssets(): Promise<Record<string, SpeechAsset>> {
-  const db = await getDatabase();
+/** Restore the full playback index in one cursor pass or fetch only requested keys in bounded groups. */
+export async function loadSpeechAssets(keys?: ReadonlySet<string>): Promise<Record<string, SpeechAsset>> {
   const assets: Record<string, SpeechAsset> = {};
-  for (const key of await db.getAllKeys('speech')) {
-    const record = await db.get('speech', key) as { id: string; blob: Blob };
-    if (speechAssetIdSchema.safeParse(record.id).success && record.blob instanceof Blob) assets[String(key)] = audioAsset(record.id, record.blob);
+  if (keys?.size === 0) return assets;
+  const db = await getDatabase();
+  const add = (key: string, record?: { id: string; blob: Blob }) => {
+    if (record && speechAssetIdSchema.safeParse(record.id).success && record.blob instanceof Blob) assets[key] = audioAsset(record.id, record.blob);
+  };
+  if (keys) {
+    const names = [...keys];
+    for (let i = 0; i < names.length; i += 128) {
+      const tx = db.transaction('speech', 'readonly');
+      await Promise.all([tx.done, ...names.slice(i, i + 128).map(async key => add(key, await tx.store.get(key)))]);
+    }
+  } else {
+    const tx = db.transaction('speech', 'readonly');
+    await Promise.all([tx.done, (async () => {
+      let cursor = await tx.store.openCursor();
+      while (cursor) {
+        add(String(cursor.key), cursor.value);
+        cursor = await cursor.continue();
+      }
+    })()]);
   }
   return assets;
 }
