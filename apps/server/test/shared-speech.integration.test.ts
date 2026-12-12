@@ -1,4 +1,4 @@
-/** @file Verifies speech reuse, matching-claim exclusion, configured parallelism, regeneration, and retention. */
+/** @file Verifies isolated speech execution, reuse, matching-claim exclusion, configured parallelism, regeneration, and retention. */
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
@@ -30,6 +30,20 @@ async function setup(env: NodeJS.ProcessEnv = {}) {
   const alice = await accounts.provision(identity), bob = await accounts.provision({ ...identity, uid: randomUUID() });
   return { ...db, root, accounts, jobs, objects, identity, alice, bob };
 }
+
+it('executes a cached speech job without listing unrelated caches', async () => {
+  const f = await setup();
+  const cache = new SpeechCache(new DatabaseCache(f.pool, f.objects, 'speech', f.alice.id), profile, async () => wav());
+  await cache.get(input);
+  const id = randomUUID();
+  await f.jobs.submit(f.alice.id, id, 'speech', input);
+  const job = (await f.jobs.claim(id))!;
+  const list = vi.spyOn(DatabaseCache.prototype, 'list');
+  try {
+    await expect(executeJob({ ...f, env: {} }, job, new AbortController().signal)).resolves.toMatchObject({ cacheHit: true });
+    expect(list).not.toHaveBeenCalled();
+  } finally { list.mockRestore(); }
+});
 
 it('reuses every starter word across accounts and worker restarts with no synthesis provider on the second account', async () => {
   const f = await setup();
