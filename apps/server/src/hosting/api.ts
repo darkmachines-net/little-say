@@ -1,4 +1,4 @@
-/** @file Serves cached starter speech, dispatches authenticated jobs, and exposes owner-only activity counts. */
+/** @file Authorizes decoded media requests, serves cached starter speech, dispatches authenticated jobs, and exposes owner-only activity counts. */
 import { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { type Pool } from 'pg';
 import { z } from 'zod';
@@ -28,11 +28,11 @@ export function validateJobInput(kind: JobKind, input: unknown): unknown {
   return parsed.data;
 }
 
-/** Require a public grant or an authenticated owner grant for a decoded media filename. */
-export async function authorizeMedia(services: Pick<HostedServices, 'pool' | 'access'>, request: FastifyRequest, namespace: 'pictures' | 'speech', file: string) {
-  if (await canReadMedia(services.pool, namespace, file)) return true;
+/** Return the grant for a decoded media filename, or null for a non-owner. Private reads require authentication. */
+export async function authorizeMedia(services: Pick<HostedServices, 'pool' | 'access'>, request: FastifyRequest, namespace: 'pictures' | 'speech', file: string): Promise<'public' | 'owner' | null> {
+  if (await canReadMedia(services.pool, namespace, file)) return 'public';
   const { account } = await services.access.verify(request);
-  return canReadMedia(services.pool, namespace, file, account.id);
+  return await canReadMedia(services.pool, namespace, file, account.id) ? 'owner' : null;
 }
 
 /** Serve cached starter speech to guests and protect job admission, activity and private media with account checks. */
@@ -43,16 +43,9 @@ export async function hostingRoutes(app: FastifyInstance, services: HostedServic
   app.addHook('onError', async (_request, reply, error) => {
     if (error instanceof JobAdmissionError) reply.header('Retry-After', error.retryAfterSeconds);
   });
-  app.addHook('onSend', async (request, reply, payload) => {
-    const route = request.routeOptions.url;
-    if (reply.statusCode === 200 && (route === '/api/pictures/assets/:file' || route === '/api/speech/:file')) {
-      reply.header('Cache-Control', 'private, max-age=31536000, immutable');
-    }
-    return payload;
-  });
   app.addHook('preHandler', async (request, reply) => {
     const route = request.routeOptions.url ?? request.url.split('?')[0];
-    if (route.startsWith('/api/ai/') || aliases[route] || route.startsWith('/api/pictures/jobs/') || route.startsWith('/api/pictures/batches/')) reply.header('Cache-Control', 'no-store');
+    if (route === '/api/pictures/assets/:file' || route === '/api/speech/:file' || route.startsWith('/api/ai/') || aliases[route] || route.startsWith('/api/pictures/jobs/') || route.startsWith('/api/pictures/batches/')) reply.header('Cache-Control', 'no-store');
     if (route === '/api/pictures/library/:id' && (request.method === 'GET' || request.method === 'HEAD')) {
       const id = (request.params as { id?: string } | undefined)?.id ?? '';
       try { return reply.send({ picture: (await catalog.library(id)).picture }); }

@@ -212,10 +212,12 @@ describe('private generation API', () => {
     for (const url of privateUrls) {
       const owner = await app.inject({ url, headers: { authorization: 'Bearer alice' } });
       expect(owner.statusCode).toBe(200);
-      expect(owner.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+      expect(owner.headers['cache-control']).toBe('no-store');
+      expect((await app.inject({ method: 'HEAD', url })).statusCode).toBe(401);
     }
     const publicResponse = await app.inject(`/api/pictures/assets/${encodeFirstHex(publicPictureId)}%2epng`);
     expect(publicResponse.statusCode).toBe(200);
+    expect(publicResponse.headers['cache-control']).toContain('immutable');
     expect(publicResponse.rawPayload).toEqual(publicPng);
   });
 });

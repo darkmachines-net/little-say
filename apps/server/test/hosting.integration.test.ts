@@ -1,4 +1,4 @@
-/** @file Verifies job limits, private activity summaries, durable recovery, and authorized media. */
+/** @file Verifies job limits, private activity summaries, durable recovery, and authorization of decoded media paths. */
 import { afterEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
