@@ -1,4 +1,4 @@
-/** @file Wires hosted job limits, queued execution, image capacity, and content-free worker diagnostics. */
+/** @file Wires hosted job limits, job-specific services, image capacity, and content-free worker diagnostics. */
 import { resolve } from 'node:path';
 import { DatabaseError, type Pool } from 'pg';
 import { OAuthError, OpenAIError, SubjectTokenProviderError } from 'openai';
@@ -78,7 +78,23 @@ export function apiCaches(runtime: Pick<Runtime, 'pool' | 'objects' | 'env'>) {
 export async function executeJob(runtime: Pick<Runtime, 'pool' | 'objects' | 'jobs' | 'env'>, job: Job, signal: AbortSignal) {
   const { pool, objects, jobs, env } = runtime;
   const fixture = env.AAC_AI_FIXTURES === 'true' ? fixtureProviders() : undefined;
-  const provider = fixture?.boards ?? openAIProvider(env), rawPictures = fixture?.pictures ?? openAIPictureProvider(env);
+  signal.throwIfAborted();
+  const createSpeech = () => new SpeechCache(new DatabaseCache(pool, objects, 'speech', job.account_id), speechProfile(env), fixture?.speech ?? openAISynthesis(env, speechProfile(env)), 1);
+  if (job.kind === 'speech') {
+    const input = job.input as SpeechInput & { regenerate?: boolean };
+    return { text: input.text, language: input.language, ...await createSpeech().get(input, input.regenerate) };
+  }
+  const provider = job.kind === 'proposal' || job.kind === 'translation' ? fixture?.boards ?? openAIProvider(env) : null;
+  if (job.kind === 'translation') {
+    if (!provider?.translate) throw new ProviderUnavailable('AI unavailable.');
+    const input = job.input as TranslationRequest;
+    return validateTranslations(input, await provider.translate(input));
+  }
+  const rawPictures = fixture?.pictures ?? openAIPictureProvider(env);
+  if (job.kind === 'analysis') {
+    if (!rawPictures) throw new ProviderUnavailable('AI unavailable.');
+    return rawPictures.analyze(job.input as PictureAnalysisRequest);
+  }
   const pictureProvider: PictureProvider | undefined = rawPictures && {
     ...rawPictures,
     /** Hold capacity only for the paid image generation call; keep caching and validation independent. */
@@ -88,39 +104,24 @@ export async function executeJob(runtime: Pick<Runtime, 'pool' | 'objects' | 'jo
     },
   };
   const pictures = new PictureJobs(new DatabaseCache(pool, objects, 'pictures', job.account_id), pictureProvider, env.AAC_IMAGE_GENERATION !== 'false', 1);
-  // The account grants downloads; DatabaseCache keeps speech lookup identity independent of it.
-  const speech = new SpeechCache(new DatabaseCache(pool, objects, 'speech', job.account_id), speechProfile(env), fixture?.speech ?? openAISynthesis(env, speechProfile(env)), 1);
-  const content = new GenericContent(new DatabaseCache(pool, objects, 'generic-v1'));
-  const imageConcurrency = Math.min(jobs.limits.accountImageConcurrency, jobs.limits.serviceImageConcurrency);
-  const preparation = provider?.prepare ? new BoardPreparation(new DatabaseCache(pool, objects, `batches/${job.account_id}`), provider, pictures, content, speech, imageConcurrency) : undefined;
-  const cancel = () => preparation?.close(); signal.addEventListener('abort', cancel, { once: true });
+  let preparation: BoardPreparation | undefined;
+  const cancel = () => preparation?.close();
   try {
+    if (job.kind === 'review') return { rejected: await pictures.review((job.input as { cards: Parameters<PictureJobs['review']>[0] }).cards) };
+    if (job.kind === 'picture') return await pictures.resolve(job.input as PictureJobRequest, signal, async () => { signal.throwIfAborted(); });
+    if (!provider) throw new ProviderUnavailable('AI unavailable.');
+    const input = { ...job.input as ProposalRequest, preparationId: job.id };
+    if (!provider.prepare) return { boardId: input.board?.id ?? null, baseRevision: input.board?.revision ?? null, proposal: validateGeneratedBoard(await provider.propose(input), input.board) };
+
+    const content = new GenericContent(new DatabaseCache(pool, objects, 'generic-v1'));
+    const imageConcurrency = Math.min(jobs.limits.accountImageConcurrency, jobs.limits.serviceImageConcurrency);
+    preparation = new BoardPreparation(new DatabaseCache(pool, objects, `batches/${job.account_id}`), provider, pictures, content, createSpeech(), imageConcurrency);
+    signal.addEventListener('abort', cancel, { once: true });
+    const result = await preparation.propose(input, async draft => { signal.throwIfAborted(); await jobs.progress(job, draft); });
     signal.throwIfAborted();
-    switch (job.kind) {
-      case 'proposal': {
-        if (!provider) throw new ProviderUnavailable('AI unavailable.');
-        const input = { ...job.input as ProposalRequest, preparationId: job.id };
-        if (!preparation) return { boardId: input.board?.id ?? null, baseRevision: input.board?.revision ?? null, proposal: validateGeneratedBoard(await provider.propose(input), input.board) };
-        const result = await preparation.propose(input, async draft => { signal.throwIfAborted(); await jobs.progress(job, draft); }); signal.throwIfAborted();
-        await jobs.progress(job, result); await preparation.drain(job.id, signal);
-        return { ...result, preparation: await preparation.status(job.id) };
-      }
-      case 'translation': {
-        if (!provider?.translate) throw new ProviderUnavailable('AI unavailable.');
-        const input = job.input as TranslationRequest;
-        return validateTranslations(input, await provider.translate(input));
-      }
-      case 'analysis': {
-        if (!pictureProvider) throw new ProviderUnavailable('AI unavailable.');
-        return pictureProvider.analyze(job.input as PictureAnalysisRequest);
-      }
-      case 'review': return { rejected: await pictures.review((job.input as { cards: Parameters<PictureJobs['review']>[0] }).cards) };
-      case 'speech': {
-        const input = job.input as SpeechInput & { regenerate?: boolean };
-        return { text: input.text, language: input.language, ...await speech.get(input, input.regenerate) };
-      }
-      case 'picture': return pictures.resolve(job.input as PictureJobRequest, signal, async () => { signal.throwIfAborted(); });
-    }
+    await jobs.progress(job, result);
+    await preparation.drain(job.id, signal);
+    return { ...result, preparation: await preparation.status(job.id) };
   } finally { signal.removeEventListener('abort', cancel); preparation?.close(); pictures.close(); }
 }
 
