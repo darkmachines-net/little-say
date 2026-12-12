@@ -1,4 +1,4 @@
-/** @file Authorizes decoded media requests, serves cached starter speech, dispatches authenticated jobs, and exposes owner-only activity counts. */
+/** @file Authorizes decoded media and batched picture reviews, serves cached starter speech, dispatches authenticated jobs, and exposes owner-only activity counts. */
 import { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { type Pool } from 'pg';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { AccountError } from '../accounts/store';
 import { AccountAccess } from '../accounts/access';
 import { PictureJobs, PictureJobError } from '../pictures/jobs';
 import { JobAdmissionError, Jobs, type JobKind, type JobView } from './jobs';
-import { DatabaseCache, canReadMedia, type ObjectStore } from './storage';
+import { DatabaseCache, canReadMedia, canReviewPictures, publishStarterSpeech, type ObjectStore } from './storage';
 import type { SpeechCache } from '../speech-cache';
 
 export interface HostedServices { pool: Pool; jobs: Jobs; access: AccountAccess; objects: ObjectStore; enabled: boolean;
@@ -60,16 +60,14 @@ export async function hostingRoutes(app: FastifyInstance, services: HostedServic
           if (clip) {
             // Same shared cache and media grants as ordinary playback. A new take of this public
             // vocabulary stays playable after regeneration; guests never reach generation below.
-            await new DatabaseCache(pool, objects, 'speech', undefined, true).read(`${clip.id}.wav`);
+            await publishStarterSpeech(pool, clip.id);
             return reply.send({ ...clip, cacheHit: true });
           }
         }
       }
       const { account } = await access.verify(request);
       const input = validateJobInput(legacyKind, request.body);
-      if (legacyKind === 'review') for (const card of (input as z.infer<typeof reviewSchema>).cards) {
-        if (!await canReadMedia(pool, 'pictures', `${card.assetId}.png`, account.id)) throw new AccountError('Picture unavailable.', 404);
-      }
+      if (legacyKind === 'review' && !await canReviewPictures(pool, account.id, (input as z.infer<typeof reviewSchema>).cards)) throw new AccountError('Picture unavailable.', 404);
       const raw = input as { requestId?: string; preparationId?: string };
       const id = raw.requestId ?? raw.preparationId ?? request.headers['x-little-say-request'];
       if (typeof id !== 'string') throw new AccountError('Update Little Say to submit asynchronous AI requests.', 400);
@@ -99,9 +97,7 @@ export async function hostingRoutes(app: FastifyInstance, services: HostedServic
     const parsed = submission.safeParse(request.body);
     if (!parsed.success) throw new AccountError('Provide a valid AI operation.', 400);
     const { id, kind } = parsed.data, input = validateJobInput(kind, parsed.data.input);
-    if (kind === 'review') for (const card of (input as z.infer<typeof reviewSchema>).cards) {
-      if (!await canReadMedia(pool, 'pictures', `${card.assetId}.png`, account.id)) throw new AccountError('Picture unavailable.', 404);
-    }
+    if (kind === 'review' && !await canReviewPictures(pool, account.id, (input as z.infer<typeof reviewSchema>).cards)) throw new AccountError('Picture unavailable.', 404);
     if (kind === 'proposal') (input as { preparationId?: string }).preparationId = id;
     const job = await jobs.submit(account.id, id, kind, input);
     if (job.state === 'queued') await services.dispatch?.(job.id, job.kind).catch(() => {});
