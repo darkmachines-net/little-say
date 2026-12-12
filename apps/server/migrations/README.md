@@ -34,6 +34,7 @@ The commands load the repository `.env` when present. Built equivalents are `nod
 5. `1760000000005_shared_speech`: promotes existing speech pointers into the service-wide cache, retains speech independently of accounts, and indexes active matching speech jobs.
 6. `1760000000006_image_capacity`: adds claim-bound image tickets and indexes running jobs for shared capacity checks.
 7. `1760000000007_active_jobs`: indexes queued and working jobs by owner for admission and activity.
+8. `1760000000008_maintenance`: indexes pending deletions, private media candidates and owner grant cascades.
 
 The numeric gap is intentional; no ChatGPT-storage migration is shipped. The old combined `1760000000000_initial` history is incompatible: do not rename its ledger entry or layer this schema over it. There is no automatic downgrade, data import, or database rollback. Recreate only explicitly disposable test databases.
 
