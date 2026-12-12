@@ -1,5 +1,6 @@
-/** @file Persists jobs, bounds admission to recent and outstanding work, and enforces worker capacity. */
+/** @file Persists jobs with bounded admission, atomic claims, owner projections and batched dispatch acknowledgements. */
 import { createHash, randomUUID } from 'node:crypto';
+import type { PictureBatch } from '@little-say/core';
 import { type Pool } from 'pg';
 import { transaction } from '../database';
 import { AccountError } from '../accounts/store';
@@ -11,7 +12,11 @@ type JobState = 'queued' | 'working' | 'complete' | 'error' | 'cancelled' | 'int
 export type Job = { id: string; account_id: string; kind: JobKind; input: unknown; state: JobState; result: unknown; error: string | null; claim: string | null; cancel_requested: boolean };
 export type JobView = Pick<Job, 'id' | 'kind' | 'state' | 'result' | 'error'> & { draftId?: string; tileId?: string };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const view = ({ id, kind, state, result, error, input }: Job): JobView => ({ id, kind, state, result, error, ...(kind === 'picture' ? { draftId: (input as { draftId: string }).draftId, tileId: (input as { tileId: string }).tileId } : {}) });
+const viewColumns = `id,kind,state,result,error,
+  CASE WHEN kind='picture' THEN input->>'draftId' END AS "draftId",
+  CASE WHEN kind='picture' THEN input->>'tileId' END AS "tileId"`;
+const view = ({ id, kind, state, result, error, draftId, tileId }: JobView): JobView =>
+  ({ id, kind, state, result, error, ...(kind === 'picture' ? { draftId, tileId } : {}) });
 
 /** An admission rejection before any new job has been queued. */
 export class JobAdmissionError extends AccountError {
@@ -34,10 +39,10 @@ export class Jobs {
     return transaction(this.pool, async db => {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['ai-id:' + id]);
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['ai-owner:' + account]);
-      const previous = (await db.query<Job>('SELECT * FROM ai_jobs WHERE id=$1', [id])).rows[0];
+      const previous = (await db.query<JobView & { account_id: string; fingerprint: string }>(`SELECT ${viewColumns},account_id,fingerprint FROM ai_jobs WHERE id=$1`, [id])).rows[0];
       if (previous) {
         if (previous.account_id !== account) throw new AccountError('Job unavailable.', 404);
-        if ((previous as Job & { fingerprint: string }).fingerprint !== fingerprint) throw new AccountError('This request identifier was already used for different content.', 409);
+        if (previous.fingerprint !== fingerprint) throw new AccountError('This request identifier was already used for different content.', 409);
         return view(previous);
       }
       if (!this.enabled) throw new AccountError('AI is unavailable. Your boards and device speech remain available.', 503);
@@ -65,7 +70,7 @@ export class Jobs {
         throw new JobAdmissionError(message, 2, 'queue-full');
       }
       const cancelled = Boolean((await db.query('SELECT 1 FROM ai_cancellations WHERE id=$1 AND account_id=$2', [id, account])).rowCount);
-      const inserted = await db.query<Job>('INSERT INTO ai_jobs(id,account_id,kind,fingerprint,input,state,cancel_requested) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *', [id, account, kind, fingerprint, JSON.stringify(input), cancelled ? 'cancelled' : 'queued', cancelled]);
+      const inserted = await db.query<JobView>(`INSERT INTO ai_jobs(id,account_id,kind,fingerprint,input,state,cancel_requested) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${viewColumns}`, [id, account, kind, fingerprint, JSON.stringify(input), cancelled ? 'cancelled' : 'queued', cancelled]);
       return view(inserted.rows[0]);
     });
   }
@@ -84,18 +89,37 @@ export class Jobs {
   async get(account: string, id: string): Promise<JobView | null> {
     if (!uuid.test(id)) return null;
     await this.interruptExpired(account);
-    const row = (await this.pool.query<Job>('SELECT * FROM ai_jobs WHERE id=$1 AND account_id=$2', [id, account])).rows[0];
+    const row = (await this.pool.query<JobView>(`SELECT ${viewColumns} FROM ai_jobs WHERE id=$1 AND account_id=$2`, [id, account])).rows[0];
     return row ? view(row) : null;
+  }
+  /** Read the owner-scoped batch with its authoritative job state, including before the first batch write. */
+  async batch(account: string, id: string, cancel = false): Promise<PictureBatch | null> {
+    if (!uuid.test(id)) return null;
+    if (cancel) await this.requestCancel(account, id);
+    await this.interruptExpired(account);
+    const { rows } = await this.pool.query<{ id: string; state: JobState; batch: PictureBatch | null }>(
+      `SELECT j.id,j.state,r.value->'batch' AS batch FROM ai_jobs j
+       LEFT JOIN service_records r ON r.namespace='batches/'||j.account_id::text AND r.key='batch-'||j.id::text||'.json'
+       WHERE j.id=$1 AND j.account_id=$2`, [id, account]);
+    const job = rows[0];
+    if (!job) return null;
+    const batch: PictureBatch = job.batch ?? { id: job.id, state: job.state === 'queued' || job.state === 'working' ? 'working' : 'error', tiles: [] };
+    if (job.state === 'cancelled') batch.state = 'cancelled';
+    if (job.state === 'interrupted' || job.state === 'error') batch.state = 'error';
+    return batch;
   }
   /** Cancel queued/running work and retain owner-bound intent when cancellation arrives before submission. */
   async cancel(account: string, id: string) {
     if (!uuid.test(id)) return null;
+    await this.requestCancel(account, id);
+    return this.get(account, id);
+  }
+  private async requestCancel(account: string, id: string) {
     await transaction(this.pool, async db => {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['ai-id:' + id]);
       await db.query('INSERT INTO ai_cancellations VALUES($1,$2) ON CONFLICT DO NOTHING', [id, account]);
       await db.query("UPDATE ai_jobs SET cancel_requested=true,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END WHERE id=$1 AND account_id=$2 AND state IN ('queued','working')", [id, account]);
     });
-    return this.get(account, id);
   }
   /** Claim within the relevant global worker budget and account board limit. Pollers prefer queued board starts. */
   async claim(id?: string): Promise<Job | null> {
@@ -109,7 +133,8 @@ export class Jobs {
       const foregroundAvailable = Number(foreground) < this.limits.serviceForegroundConcurrency;
       const speechAvailable = Number(speech) < this.limits.serviceSpeechConcurrency;
       if (!foregroundAvailable && !speechAvailable) return null;
-      const row = (await db.query<Job>(`SELECT j.* FROM ai_jobs j JOIN accounts a ON a.id=j.account_id
+      const row = (await db.query<Job>(`WITH candidate AS (
+        SELECT j.id FROM ai_jobs j JOIN accounts a ON a.id=j.account_id
         WHERE j.state='queued' AND NOT j.cancel_requested AND NOT a.deleting AND ($1::uuid IS NULL OR j.id=$1)
         AND CASE WHEN j.kind='speech' THEN $2::boolean ELSE $3::boolean END
         AND (j.kind<>'proposal' OR (SELECT count(*) FROM ai_jobs active
@@ -118,9 +143,13 @@ export class Jobs {
           SELECT 1 FROM ai_jobs running WHERE running.kind='speech' AND running.state='working'
           AND running.input->>'text'=j.input->>'text' AND running.input->>'language'=j.input->>'language'
         )) ORDER BY CASE j.kind WHEN 'proposal' THEN 0 WHEN 'speech' THEN 2 ELSE 1 END, j.created_at
-        LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, [id ?? null, speechAvailable, foregroundAvailable, this.limits.accountBoardConcurrency])).rows[0];
-      if (!row) return null;
-      return (await db.query<Job>("UPDATE ai_jobs SET state='working',claim=$2,heartbeat=now() WHERE id=$1 RETURNING *", [row.id, randomUUID()])).rows[0];
+        LIMIT 1 FOR UPDATE OF j SKIP LOCKED
+      )
+      UPDATE ai_jobs j SET state='working',claim=$5,heartbeat=now()
+      FROM candidate WHERE j.id=candidate.id
+      RETURNING j.id,j.account_id,j.kind,j.input,j.state,j.result,j.error,j.claim,j.cancel_requested`,
+      [id ?? null, speechAvailable, foregroundAvailable, this.limits.accountBoardConcurrency, randomUUID()])).rows[0];
+      return row ?? null;
     });
   }
   /** Renew a current claim and distinguish cancellation or account deletion from loss of the claim. */
@@ -151,9 +180,14 @@ export class Jobs {
     const rows = (await this.pool.query<{ id: string; kind: JobKind }>(`SELECT id,kind FROM ai_jobs WHERE state='queued'
       AND (dispatched_at IS NULL OR dispatched_at<now()-interval '5 minutes')
       ORDER BY CASE kind WHEN 'proposal' THEN 0 WHEN 'speech' THEN 2 ELSE 1 END,created_at LIMIT 100`)).rows;
-    for (const row of rows) {
-      await send(row.id, row.kind);
-      await this.pool.query('UPDATE ai_jobs SET dispatched_at=now() WHERE id=$1', [row.id]);
+    const sent: string[] = [];
+    try {
+      for (const row of rows) {
+        await send(row.id, row.kind);
+        sent.push(row.id);
+      }
+    } finally {
+      if (sent.length) await this.pool.query("UPDATE ai_jobs SET dispatched_at=now() WHERE id=ANY($1::uuid[]) AND state='queued'", [sent]);
     }
   }
   /** Record local polling availability without claiming cloud workers must remain warm. */

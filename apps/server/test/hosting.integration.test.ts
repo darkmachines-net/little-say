@@ -1,4 +1,4 @@
-/** @file Verifies time-bounded job limits, bulk media authorization, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
+/** @file Verifies atomic claims, batch status, partial dispatch and time-bounded job limits, bulk media authorization, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -221,6 +221,28 @@ it('enforces the durable per-minute limit and operator kill switch without hidin
   expect(await disabled.claim(id)).toBeNull();
   await expect(disabled.submit(f.bob.id, randomUUID(), 'speech', {})).rejects.toMatchObject({ statusCode: 503 });
 });
+it('joins only the owner batch and applies authoritative cancellation', async () => {
+  const f = await setup(), id = randomUUID();
+  await f.jobs.submit(f.alice.id, id, 'proposal', {});
+  expect(await f.jobs.batch(f.alice.id, id)).toEqual({ id, state: 'working', tiles: [] });
+  const batch = { id, state: 'complete', tiles: [] };
+  await new DatabaseCache(f.pool, f.objects, 'batches/' + f.alice.id).write('batch-' + id + '.json', JSON.stringify({ batch }));
+  expect(await f.jobs.batch(f.bob.id, id)).toBeNull();
+  expect(await f.jobs.batch(f.alice.id, id)).toEqual(batch);
+  expect(await f.jobs.batch(f.alice.id, id, true)).toEqual({ ...batch, state: 'cancelled' });
+});
+
+it('acknowledges only successful sends when dispatch stops mid-batch', async () => {
+  const f = await setup();
+  const first = await f.jobs.submit(f.alice.id, randomUUID(), 'proposal', {});
+  const second = await f.jobs.submit(f.alice.id, randomUUID(), 'speech', {});
+  await expect(f.jobs.dispatch(async id => { if (id === second.id) throw new Error('offline'); })).rejects.toThrow('offline');
+  const send = vi.fn(async () => {});
+  await f.jobs.dispatch(send);
+  expect(send).toHaveBeenCalledExactlyOnceWith(second.id, 'speech');
+  expect((await f.jobs.get(f.alice.id, first.id))?.state).toBe('queued');
+});
+
 it('retains dispatch intent on enqueue failure and never replays interrupted or completed provider work', async () => {
   const f = await setup(), id = randomUUID();
   await f.jobs.submit(f.alice.id, id, 'speech', {});
