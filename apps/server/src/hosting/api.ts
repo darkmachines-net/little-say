@@ -1,4 +1,4 @@
-/** @file Authorizes decoded media and batched picture reviews, serves cached starter speech, dispatches authenticated jobs, and exposes owner-only activity counts. */
+/** @file Authorizes decoded media and batched picture reviews, serves cached starter speech, serves owner-scoped batch status, and exposes owner-only activity counts. */
 import { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { type Pool } from 'pg';
 import { z } from 'zod';
@@ -79,17 +79,13 @@ export async function hostingRoutes(app: FastifyInstance, services: HostedServic
     if (route === '/api/pictures/jobs/:id' || route === '/api/pictures/jobs/:id/cancel' || route === '/api/pictures/batches/:id' || route === '/api/pictures/batches/:id/cancel') {
       const { account } = await access.verify(request);
       const id = (request.params as { id?: string } | undefined)?.id ?? '';
-      const job = route.endsWith('/cancel') && request.method === 'POST' ? await jobs.cancel(account.id, id) : await jobs.get(account.id, id);
-      if (!job) return reply.code(404).send({ error: 'Job unavailable.' });
-      if (route.startsWith('/api/pictures/jobs/')) return reply.send(pictureState(job));
-      try {
-        const record = JSON.parse((await new DatabaseCache(pool, objects, `batches/${account.id}`).read(`batch-${job.id}.json`)).toString());
-        if (['cancelled', 'interrupted', 'error'].includes(job.state)) record.batch.state = job.state === 'cancelled' ? 'cancelled' : 'error';
-        return reply.send(record.batch);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        return reply.send({ id: job.id, state: job.state === 'queued' || job.state === 'working' ? 'working' : job.state === 'cancelled' ? 'cancelled' : 'error', tiles: [] });
+      const cancel = route.endsWith('/cancel') && request.method === 'POST';
+      if (route.startsWith('/api/pictures/batches/')) {
+        const batch = await jobs.batch(account.id, id, cancel);
+        return batch ? reply.send(batch) : reply.code(404).send({ error: 'Job unavailable.' });
       }
+      const job = cancel ? await jobs.cancel(account.id, id) : await jobs.get(account.id, id);
+      return job ? reply.send(pictureState(job)) : reply.code(404).send({ error: 'Job unavailable.' });
     }
   });
   app.post('/api/ai/jobs', { bodyLimit: 512 * 1024 }, async (request, reply) => {
