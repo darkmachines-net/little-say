@@ -32,6 +32,8 @@ JSON GET requests retry transport failures twice, after 500 ms and 1 second, wit
 
 ## Speech
 
+iOS uses an Expo player per clip. Completion normally arrives through `didJustFinish`. If events stop, the driver reads the native status every 250 ms during playback. It advances only when a loaded, paused player has reached a known positive duration. Elapsed time or a pause partway through a word cannot skip it. Cancellation removes the check and the listener before releasing the player. The queue watchdog still handles a completely unresponsive driver.
+
 Android clips use the [local tile-audio module](../../modules/tile-audio/README.md); that module owns native playback behavior, build requirements, and device validation.
 
 Web clips use one lazy, page-owned `AudioContext` shared by editor previews and play queues. Each tap resumes it before asynchronous work, fetches the local clip (including offline blob URLs), and decodes the full audio before scheduling playback from sample zero with a 50 ms output lead. Keeping the output alive between words avoids repeated media-element/device startup clipping on desktop browsers. Completion/cancellation releases only the clip source; cancellation also aborts loading and suppresses late decode callbacks. A three-second preparation timeout or load/decode/activation failure invokes the existing device-speech fallback. The context lasts until the page is unloaded and is recreated if closed.
