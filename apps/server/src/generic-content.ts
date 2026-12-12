@@ -1,5 +1,5 @@
 /**
- * @file Stores reviewed generic pictures/templates through shared metadata storage; private account backups never feed reuse.
+ * @file Stores reviewed generic pictures/templates with keyed and vocabulary-scoped retrieval; private account backups never feed reuse.
  */
 
 import { createHash } from 'node:crypto';
@@ -18,15 +18,19 @@ const genericTokens = new Set(genericConcepts.flatMap(item => item.aliases.flatM
 export class GenericContent {
   private templates = new Map<string, Template>();
   private pictures = new Map<string, ResolvedPicture>();
+  private loadedPictures = new Set<string>();
   private ready: Promise<void>;
   private storage: CacheStore;
   /** Initialize a dedicated cache directory; never scan account backups or legacy picture jobs. */
-  constructor(directory: string | CacheStore) { this.storage = cacheStore(directory); this.ready = this.restore(); }
+  constructor(directory: string | CacheStore) { this.storage = cacheStore(directory); this.ready = this.storage.shared ? Promise.resolve() : this.restore(); }
   private async restore() {
-    for (const name of await this.storage.list()) {
-      if (!/^(template|picture)-[a-f0-9]{64}\.json$/.test(name)) continue;
+    const names = (await this.storage.list()).filter(name => /^(template|picture)-[a-f0-9]{64}\.json$/.test(name));
+    this.admit(await this.storage.readRecords(names));
+  }
+  private admit(records: Map<string, Buffer>) {
+    for (const [name, bytes] of records) {
       try {
-        const data = JSON.parse((await this.storage.read(name)).toString());
+        const data = JSON.parse(bytes.toString());
         if (data.version !== version) continue;
         if (name.startsWith('template-')) {
           const board = this.sanitize(generatedBoardSchema.parse(data.board));
@@ -39,7 +43,7 @@ export class GenericContent {
             }
             this.templates.set(data.key, { key: data.key, terms: data.terms, board, pictures });
           }
-        } else if (genericConcepts.some(item => ['color', 'line'].some(style => this.pictureKey(item, style) === data.key))) this.pictures.set(data.key, resolvedPictureSchema.parse(data.picture));
+        } else if (name === `picture-${data.key}.json` && genericConcepts.some(item => ['color', 'line'].some(style => this.pictureKey(item, style) === data.key))) this.pictures.set(data.key, resolvedPictureSchema.parse(data.picture));
       } catch { /* Corruption is a cache miss, never permission to publish raw data. */ }
     }
   }
@@ -79,8 +83,29 @@ export class GenericContent {
     return { ...board, title: tiles.slice(0, 3).map(tile => tile.label).join(', ').slice(0, 100), explanation: 'Your board is ready to review.', tiles };
   }
   private pictureKey(item: GenericConcept, style: string) { return digest({ version, concept: item.id, features: item.features, style }); }
+  /** Prime the distinct canonical pictures used by one draft with one hosted metadata query. */
+  async loadPictures(board: GeneratedBoard) {
+    if (!this.storage.shared) return;
+    const names = new Set<string>();
+    for (const tile of board.tiles) {
+      const item = tile.pictureConcept && genericConcept(tile.pictureConcept, tile.pictureOptions?.instruction);
+      if (!item) continue;
+      const key = this.pictureKey(item, tile.pictureOptions?.style ?? board.picturePolicy?.style ?? 'color');
+      if (!this.pictures.has(key)) names.add(`picture-${key}.json`);
+    }
+    this.admit(await this.storage.readRecords([...names]));
+    for (const name of names) this.loadedPictures.add(name);
+  }
   /** Read a canonical picture without model, neighboring-tile, or request wording fragmentation. */
-  async picture(item: GenericConcept, style = 'color'): Promise<ResolvedPicture | undefined> { await this.ready; return this.pictures.get(this.pictureKey(item, style)); }
+  async picture(item: GenericConcept, style = 'color'): Promise<ResolvedPicture | undefined> {
+    await this.ready;
+    const key = this.pictureKey(item, style), name = `picture-${key}.json`;
+    if (this.storage.shared && !this.pictures.has(key) && !this.loadedPictures.has(name)) {
+      this.admit(await this.storage.readRecords([name]));
+      this.loadedPictures.add(name);
+    }
+    return this.pictures.get(key);
+  }
   /** Publish only a validated canonical asset; descriptions are reconstructed without private context. */
   async rememberPicture(item: GenericConcept, raw: ResolvedPicture): Promise<void> {
     await this.ready;
@@ -95,6 +120,7 @@ export class GenericContent {
    */
   async exact(request: ProposalRequest): Promise<Pick<Template, 'board' | 'pictures'> | undefined> {
     await this.ready; const key = this.requestKey(request);
+    if (key && this.storage.shared) this.admit(await this.storage.readRecords([`template-${key}.json`]));
     const template = key && this.templates.get(key);
     return template ? structuredClone({ board: template.board, pictures: template.pictures }) : undefined;
   }
@@ -103,6 +129,7 @@ export class GenericContent {
     await this.ready;
     if (request.board || request.conversation?.draft) return [];
     const words = new Set(genericWords(request.prompt).split(/[^\p{L}\p{N}]+/u));
+    if (this.storage.relatedTemplates) this.admit(await this.storage.relatedTemplates([...words].filter(word => genericTokens.has(word))));
     return [...this.templates.values()].map(item => ({ item, score: item.terms.filter(term => words.has(term)).length })).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map(({ item }) => structuredClone(item.board));
   }
   /** Remember a newly completed generic board, without persisting the original prompt, title, or ownership. */
