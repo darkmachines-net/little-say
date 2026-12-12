@@ -4,7 +4,7 @@
 
 ## Durable operations
 
-Workers initialize caches per job. Only prepared proposals open generic templates and private batch records. Speech, translation and picture analysis run independently of picture history.
+Workers initialize caches per job. Only prepared proposals open generic templates and private batch records. Hosted preparation reads the requested and previous batch by ID, fetches picture and speech metadata in groups, and narrows related templates by approved vocabulary before validation. File fixtures still restore unfinished work on restart. Speech, translation and picture analysis run independently of picture history.
 
 `POST /api/ai/jobs` accepts `{id,kind,input}` and returns `202` with a UUID job ID. Kinds are `proposal`, `translation`, `analysis`, `review`, `speech`, and `picture`. GET `/api/ai/jobs/:id` reads owner-only state/result; POST `/:id/cancel` records cancellation. Legacy board, picture, batch, and speech endpoints use this repository too. Legacy non-picture submissions supply `X-Little-Say-Request` or `preparationId`; picture IDs and draft/tile bindings are preserved. Completed payloads retain their existing schemas. Board preparation publishes validated words and translations as a partial result before picture resolution. Its complete tile-indexed batch is persisted first, so clients can immediately display words and poll picture work; the worker retains its claim until the batch settles. Clarifications and invalid proposals never publish a partial board.
 
