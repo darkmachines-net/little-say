@@ -1,9 +1,9 @@
-/** @file Supplies application input identities, version stamping, and validation to the shared release toolkit. */
+/** @file Apply shared source filtering to Little Say input identities, version stamping, and validation to the shared release toolkit. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { trackedIdentity } from '@darkmachines-net/expo-release';
+import { productionInput, trackedIdentity } from '@darkmachines-net/expo-release';
 
 /**
  * Hash tracked release inputs after excluding tests, documentation, and, when a platform is supplied,
@@ -12,9 +12,7 @@ import { trackedIdentity } from '@darkmachines-net/expo-release';
  */
 function identity(root, source, inputs, platform) {
   return trackedIdentity(root, source, {
-    include: file => inputs.some(p => file === p || file.startsWith(`${p}/`))
-      && !/(^|\/)(__tests__|tests|docs)(\/|$)|\.(test|spec)\.|\.md$/.test(file)
-      && !(platform && /\.(android|ios|web)\.[^.]+$/.test(file) && !file.includes(`.${platform}.`)),
+    include: file => productionInput(file, inputs, platform),
     content: file => /package(-lock)?\.json$|native-release\.json$|release\.json$|app\.json$/.test(file) ? 'text' : 'blob',
     normalize: (file, text) => {
       const value = JSON.parse(text);
@@ -46,7 +44,7 @@ export function stamp(root, plan) {
 
 /** Return tracked input identities for inspection and an empty result after successful metadata stamping or validation. */
 async function applicationHook({ root, action, config, source, plan, target, baseUrl }) {
-  if (action === 'inspect') return { server: identity(root, source, config.server.inputs),
+  if (action === 'inspect') return { server: identity(root, source, config.server.inputs, 'web'),
     js: Object.fromEntries(['android', 'ios'].map(p => [p, identity(root, source, config.mobile.inputs, p)])) };
   if (action === 'prepare') stamp(root, plan);
   else if (action === 'validate') {
