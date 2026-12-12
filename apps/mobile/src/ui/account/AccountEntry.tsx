@@ -1,20 +1,22 @@
-/** @file Keeps Google on the illustrated welcome and email registration, sign-in, and reset on separate forms. */
+/** @file Offers Google and email entry with offline privacy information before authentication. */
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Mail } from 'lucide-react-native';
 import type { AccountController } from '../../services/useAccount';
 import type { Provider } from '../../services/firebaseAccount';
 import type { AccountEntryMode } from '../../services/accountRoute';
-import { Button, Field, Notice } from '../components';
+import { Button, Field, Notice, Sheet } from '../components';
+import { PrivacyPolicy } from '../PrivacyPolicy';
 import { styles } from '../theme';
 import { AccountWelcome } from './AccountWelcome';
 import { ProviderSignInButton } from './ProviderSignInButton';
 
-/** Offer Google, account creation, and email sign-in on every platform; email forms never repeat provider entry. */
+/** Keep credentials in the mounted form while reading the policy. Only the welcome offers Google. */
 export function AccountEntry({ account, mode, setMode }: { account: AccountController; mode: AccountEntryMode; setMode: (mode: AccountEntryMode) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [privacy, setPrivacy] = useState(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const prepare = useRef(account.prepare); prepare.current = account.prepare;
@@ -32,8 +34,10 @@ export function AccountEntry({ account, mode, setMode }: { account: AccountContr
   const recovery = <>
     {!account.socialAvailable && !mode && googleAvailable && <Text style={styles.small}>Use a development build for Google sign-in. Email works in Expo Go.</Text>}
     {account.needsLogin && <Button kind="ghost" disabled={account.busy} onPress={() => void account.disconnect().then(clear).catch(() => {})}>Sign out and keep local boards</Button>}
+    <Button kind="ghost" disabled={account.busy} onPress={() => setPrivacy(true)}>Privacy Policy</Button>
+    {privacy && <Sheet title="Privacy Policy" onClose={() => setPrivacy(false)}><PrivacyPolicy showLinks={false} /></Sheet>}
   </>;
-  if (!mode) return <AccountWelcome actionCount={googleAvailable ? 3 : 2}>
+  if (!mode) return <AccountWelcome actionCount={googleAvailable ? 4 : 3}>
     {feedback}
     {googleAvailable && <ProviderSignInButton disabled={!account.ready || !account.socialAvailable} busy={account.busy} onPress={() => signIn('google.com', { email: '', password: '' })} />}
     <Button disabled={!account.ready || account.busy} onPress={() => setMode('register')}>Create Little Say account</Button>

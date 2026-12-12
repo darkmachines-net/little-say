@@ -1,6 +1,5 @@
 /**
- * @file Guides shared user-language selection and review of generated starter boards before entering the
- * library, with a single setup header and a compact Settings icon.
+ * @file Guides language selection and discloses how starter boards, pictures and speech are generated.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -94,7 +93,7 @@ export function FirstTimeSetup({ library, onCommit, onSettings }: { library: Lib
           </View>;
         })}
         {working !== 'generating' && <View style={{ gap: 12 }}>
-          {missing.length > 0 && <Text style={styles.small}>Generation uses OpenAI through Little Say. Your language choices and board topics are sent to create the cards. Boards stay on this device. Automatic may generate AI pictures. {pictureDataDisclosure} AI audio prepares in the background after setup; device speech works while clips are missing.</Text>}
+          {missing.length > 0 && <Text style={styles.small}>Choosing Generate lets Little Say send your language choices and board topics to OpenAI to create cards. Boards are saved here and backed up with a verified account. {pictureDataDisclosure} Little Say sends card words for AI speech in the background. Device speech works while clips are missing.</Text>}
         </View>}
       </>}
     </ScrollView>

@@ -1,4 +1,4 @@
-/** @file Groups explained picture selectors and independent switches for board defaults, card overrides, and picture protection. */
+/** @file Explains picture choices, photo backup and AI processing alongside board and card controls. */
 
 import { useState } from 'react';
 import { Linking, Switch, Text, View } from 'react-native';
@@ -37,7 +37,7 @@ export function CardPicturePreferences({ options, policy, onChange, disabled = f
 }
 
 /** Describe picture processing and retention before a parent starts AI picture work. */
-export const pictureDataDisclosure = 'AI picture matching and generation send card descriptions and library or generated picture pixels through Little Say to OpenAI. Pictures, concepts and job metadata remain in the server cache without automatic deletion. Personal photos stay on this device.';
+export const pictureDataDisclosure = 'Little Say can send card descriptions and library or generated images to OpenAI for picture matching and generation. The service stores pictures and job details. Personal photos back up with a verified account and are never sent to OpenAI.';
 
 /** Explain the generation included in Automatic and how to choose a source that never generates images. */
 export function PictureGenerationInfo() {
