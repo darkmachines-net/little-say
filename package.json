@@ -56,7 +56,7 @@
     "@eslint/js": "^10.0.1",
     "@expo/fingerprint": "0.21.6",
     "@expo/image-utils": "0.11.5",
-    "@darkmachines-net/expo-release": "git+https://github.com/darkmachines-net/expo-release-template.git#863743087e3012bbc35ca783b58ccceb63110055",
+    "@darkmachines-net/expo-release": "git+https://github.com/darkmachines-net/expo-release-template.git#f8cb65dc3b6cd7bb1980a16487de88fe641fb329",
     "@playwright/test": "1.63.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",

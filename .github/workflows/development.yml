@@ -9,7 +9,7 @@ on:
 permissions: { contents: read }
 jobs:
   development:
-    uses: darkmachines-net/expo-release-template/.github/workflows/development.yml@863743087e3012bbc35ca783b58ccceb63110055
+    uses: darkmachines-net/expo-release-template/.github/workflows/development.yml@f8cb65dc3b6cd7bb1980a16487de88fe641fb329
     permissions: { contents: read, deployments: write }
     with: { operation: '${{ inputs.operation }}', platform: '${{ inputs.platform }}', source: '${{ inputs.source }}' }
     secrets: inherit
