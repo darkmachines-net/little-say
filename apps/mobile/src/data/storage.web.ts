@@ -1,4 +1,4 @@
-/** @file Lazily opens browser library/media storage; focused schema imports keep public previews free of editor catalogs and IndexedDB side effects. */
+/** @file Opens browser storage and prunes media on account switches; focused schema imports keep public previews free of editor catalogs and IndexedDB side effects. */
 
 import { openDB } from 'idb';
 import { migrateLibrary, syncAssetSchema } from '@little-say/core/schema';

@@ -1,4 +1,4 @@
-/** @file Tracks speech assets and reports background preparation, throttling, and connectivity waits. */
+/** @file Tracks account-specific speech assets and reports background preparation, throttling, and connectivity waits. */
 
 import { speechKey } from '@little-say/core/speech';
 import type { SpeechInput, SpeechAsset, Tile } from '@little-say/core';
@@ -60,8 +60,13 @@ export class SpeechLibrary {
     const pending = [...this.jobs.keys()].filter(key => this.automaticKeys.has(key)).length;
     return { pending, state: this.active ? 'preparing' : this.dependencies.isOnline?.() === false ? 'offline' : 'waiting' };
   }
-  /** Refresh restored offline clips without discarding in-flight synthesis or changing board revisions. */
-  async reload() { this.assets = { ...this.assets, ...await this.dependencies.load() }; this.changed(); }
+  /** Refresh restored clips, discarding the previous account's in-memory index on a switch. */
+  async reload(switched = false) {
+    await this.ready;
+    if (switched) { this.assets = {}; this.errors.clear(); this.changed(); }
+    this.assets = { ...this.assets, ...await this.dependencies.load() };
+    this.changed();
+  }
   private changed() { this.revision++; this.listeners.forEach(listener => listener()); }
   /**
    * Read preparation, error, and cached-asset state for the current text and language; invalid input is

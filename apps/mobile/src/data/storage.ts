@@ -1,4 +1,4 @@
-/** @file Owns offline native library and media storage using SQLite indexes and app document files. */
+/** @file Owns offline native library storage and account-switch media cleanup using SQLite indexes and app document files. */
 
 import * as SQLite from 'expo-sqlite';
 import * as FileSystem from 'expo-file-system/legacy';

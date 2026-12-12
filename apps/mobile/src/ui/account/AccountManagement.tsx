@@ -1,4 +1,4 @@
-/** @file Provides Settings account actions with fresh Google/email identity checks and read-only status for queued deletion. */
+/** @file Explains account switches and provides Settings actions with fresh Google/email identity checks and read-only status for queued deletion. */
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Mail, KeyRound, UserRound } from 'lucide-react-native';
@@ -12,7 +12,7 @@ import { AccountFeedback, AccountGroup, AccountRow, linkedProviders, providerNam
 const linkRoutes: Record<Provider, AccountManagementMode> = { password: 'link-email', 'google.com': 'link-google' };
 
 /**
- * Render one signed-in Settings action at a time. Route remounts discard credentials; reauthentication stays
+ * Explain local retention on sign-out and render one signed-in Settings action at a time. Route remounts discard credentials; reauthentication stays
  * bound to a supported existing provider. Queued deletion needs no further confirmation; verification returns to its caller.
  */
 export function AccountManagement({ account, mode, onNavigate, onBack }: {
@@ -50,9 +50,9 @@ export function AccountManagement({ account, mode, onNavigate, onBack }: {
     </View>;
   }
   if (mode === 'sign-out') return <View style={{ gap: 24 }}>
-    <View style={{ gap: 10 }}><Text accessibilityRole="header" style={styles.title}>Sign out on this device?</Text><Text style={styles.body}>Your downloaded boards stay here. Backup pauses until you sign in again.</Text></View>
+    <View style={{ gap: 10 }}><Text accessibilityRole="header" style={styles.title}>Sign out on this device?</Text><Text style={styles.body}>Your boards stay here until someone signs in with a different account. That replaces the boards on this device.</Text></View>
     <Notice>You’ll need to sign in to use Little Say.</Notice>
-    {account.backup.pending && <Text style={styles.body}>Some changes haven’t backed up yet. They’ll stay on this device.</Text>}
+    {account.backup.pending && <Text style={styles.body}>Some changes haven’t backed up yet. Back up before switching accounts to avoid losing them.</Text>}
     <AccountFeedback account={account} />
     <Button busy={account.busy} onPress={() => perform(() => account.disconnect())}>Sign out</Button>
     <Button kind="secondary" disabled={account.busy && !account.syncing} onPress={onBack}>Stay signed in</Button>

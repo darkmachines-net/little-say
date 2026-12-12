@@ -1,4 +1,4 @@
-/** @file Exercises illustrated email entry, starter deletion before verification, Home restoration, private media/conflict recovery, cross-tab refresh, and local-preserving sign-out. */
+/** @file Exercises illustrated email entry, starter deletion before verification, Home restoration, private media/conflict recovery, cross-tab account isolation, and local-preserving sign-out. */
 
 import { test, expect, type Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';

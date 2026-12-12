@@ -1,4 +1,4 @@
-/** @file Verifies durable starter installation, repeat-login preservation, throttled backups, recovery, and account gates. */
+/** @file Verifies shared-device isolation, durable starter installation, repeat-login preservation, throttled backups, recovery, and account gates. */
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -29,7 +29,7 @@ vi.mock('./accountSync', () => ({
   syncAccount: mocks.sync,
   accountRequest: mocks.request,
   pruneLocalMedia: mocks.prune,
-  ownedByOtherAccount: (value: Library, accountId: string, server: string) => Boolean(value.sync && (value.sync.accountId !== accountId || value.sync.server !== server)),
+  ownedByOtherAccount: (value: Library, accountId: string, server: string) => [value.sync ?? value.pendingOwner].some(owner => owner && (owner.accountId !== accountId || owner.server !== server)),
 }));
 vi.mock('./firebaseAccount', () => ({ authenticateAccount: mocks.authenticate, verifyAccountEmail: mocks.verify, socialAuthAvailable: () => false,
   accountError: (error: Error) => error.message, signOutAccount: vi.fn(), accountContext: vi.fn(), resetAccountPassword: vi.fn(), accountDeletionProof: vi.fn(), linkAccountProvider: vi.fn(),
@@ -316,7 +316,8 @@ it('replaces another account’s local boards, drafts, and media when a new acco
   expect(library.settings.activeBoardId).toBeNull();
   expect(library.settings.boardLanguages).toEqual({});
   expect(library.sync?.accountId).toBe(accountB.account.id);
-  expect(mocks.prune).toHaveBeenCalledWith(starterSnapshot.boards);
+  expect(mocks.prune).toHaveBeenCalledWith([]);
+  expect(mocks.restored).toHaveBeenCalledWith(true);
   expect(mocks.restored).toHaveBeenCalledOnce();
 });
 
@@ -367,7 +368,7 @@ it('preserves local offline edits when the same account signs out and signs back
   expect(mocks.prune).not.toHaveBeenCalled();
 });
 
-it('replaces foreign-owned local boards during mergeSync instead of merging them into the active account', async () => {
+it('requires sign-in before displaying or syncing a mismatched saved library', async () => {
   const foreignBoard = { ...library.boards[0], id: 'foreign-a', title: 'Foreign board' };
   const remoteBoard = { ...starterLibrary().boards[0], id: 'remote-b', title: 'Active account board' };
   library = {
@@ -381,7 +382,21 @@ it('replaces foreign-owned local boards during mergeSync instead of merging them
   await mount(session);
   await advance();
 
-  expect(library.boards).toEqual([remoteBoard]);
-  expect(library.sync?.accountId).toBe(session.account.id);
-  expect(mocks.prune).toHaveBeenCalledWith([remoteBoard]);
+  expect(controller.needsLogin).toBe(true);
+  expect(mocks.sync).not.toHaveBeenCalled();
+  expect(library.boards).toEqual([foreignBoard]);
+  expect(mocks.prune).not.toHaveBeenCalled();
+});
+
+it('keeps ownership when a returning account signs out before the first successful backup', async () => {
+  await mount(null);
+  await act(async () => controller.authenticate('login', '', ''));
+  expect(library.sync).toBeUndefined();
+  expect(library.pendingOwner).toEqual({ accountId: session.account.id, server: session.server });
+  await act(async () => controller.disconnect());
+  mocks.authenticate.mockResolvedValue({ ...session, account: { ...session.account, id: 'other' } });
+  await act(async () => controller.authenticate('login', '', ''));
+  expect(library.boards).toEqual([]);
+  expect(library.pendingOwner?.accountId).toBe('other');
+  expect(mocks.sync).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-/** @file Exchanges account snapshots and verifies asset hashes to preserve local edits and offline playback. */
+/** @file Exchanges owner-scoped account snapshots and verifies asset hashes to preserve local edits and offline playback. */
 
 import * as Crypto from 'expo-crypto';
 import { boardAssetKeys, mergeAssets, mergeBoards, syncSnapshotSchema, type Board, type Library, type SyncAsset, type SyncSnapshot } from '@little-say/core';
@@ -40,9 +40,10 @@ async function localAssets(boards: Board[]) {
   return assets;
 }
 
-/** Report whether a local library already carries an acknowledged backup belonging to a different account or server. */
+/** Report whether a local library belongs to a different account or server. */
 export function ownedByOtherAccount(library: Library, accountId: string, server: string) {
-  return Boolean(library.sync && (library.sync.accountId !== accountId || library.sync.server !== server));
+  const owner = library.sync ?? library.pendingOwner;
+  return Boolean(owner && (owner.accountId !== accountId || owner.server !== server));
 }
 /** Prune local photos, illustrations, and speech files not referenced by the retained boards. */
 export async function pruneLocalMedia(boards: Board[]) {

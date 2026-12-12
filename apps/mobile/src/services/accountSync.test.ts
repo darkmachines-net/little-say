@@ -68,6 +68,7 @@ it('never merges or uploads boards or private assets belonging to another accoun
   expect(ownedByOtherAccount(library, '00000000-0000-4000-8000-000000000099', session.server)).toBe(false);
   expect(ownedByOtherAccount({ ...library, sync: undefined }, session.account.id, session.server)).toBe(false);
 
+  expect(ownedByOtherAccount({ ...library, sync: undefined, pendingOwner: { accountId: session.account.id, server: 'https://other.test' } }, session.account.id, session.server)).toBe(true);
   const accountBBoard = { ...starterLibrary().boards[0], id: 'account-b-board', title: 'Account B board' };
   const remote: SyncSnapshot = { revision: 3, boards: [accountBBoard], assets: [] };
   mocks.read.mockResolvedValue(new Uint8Array([9, 8, 7]));
