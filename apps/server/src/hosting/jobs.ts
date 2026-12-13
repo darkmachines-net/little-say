@@ -1,4 +1,4 @@
-/** @file Persists job state and enforces per-account admission and worker capacity. */
+/** @file Persists jobs, bounds admission to recent and outstanding work, and enforces worker capacity. */
 import { createHash, randomUUID } from 'node:crypto';
 import { type Pool } from 'pg';
 import { transaction } from '../database';
@@ -50,7 +50,9 @@ export class Jobs {
           + interval '1 minute' - now()
         )))::integer AS retry_after_seconds,
         count(*) FILTER (WHERE state IN ('queued','working')) AS outstanding
-        FROM ai_jobs WHERE account_id=$1 AND (CASE WHEN kind IN ('proposal','speech') THEN kind ELSE 'other' END)=$2
+        FROM ai_jobs WHERE account_id=$1
+          AND (created_at > now()-interval '1 minute' OR state IN ('queued','working'))
+          AND (CASE WHEN kind IN ('proposal','speech') THEN kind ELSE 'other' END)=$2
       `, [account, category, rate])).rows[0];
       if (counts.retry_after_seconds !== null) {
         const label = kind === 'proposal' ? 'board requests' : 'AI requests';
