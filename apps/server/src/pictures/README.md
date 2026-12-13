@@ -12,7 +12,19 @@ Parent credits also acknowledge previously distributed OpenMoji 17.0.0 artwork b
 
 Only catalog-owned URLs may be downloaded. Redirects and external SVG resources are rejected, sizes are bounded, and output is rasterized to PNG. First use of an uncached symbol outside the bundled seeds needs server access to GitHub. Library selection needs no OpenAI key; saved board PNGs work offline. The seed-generation and reviewed-import contracts live beside their scripts in `scripts/prepare-picture-seeds.ts` and `scripts/import-reviewed-picture-seeds.ts`.
 
+## Board pictures
+
+Cards inherit the board’s picture source unless they have an override. [Text-only edits](../provider.ts) preserve picture choices and pending replacements on retained cards. For unsaved cards, the server carries settings forward only when it can uniquely match the card across drafts.
+
+The model assesses whether the proposed emoji conveys the requested meaning on this board. [Draft validation](../compact-board.ts) rules out automatic emoji use when a card has custom picture instructions or when the same icon represents different meanings or distinguishing features. Presentation variants count as the same icon. An explicit emoji source takes precedence.
+
+In automatic mode the [resolver](../board-preparation.ts) checks for reusable artwork first. When none is available, it keeps an accurate emoji or looks for a suitable picture. The [reviewed catalog](data/reviewed-concepts.json) supplies search keys for that lookup. A [match](../generic-concepts.ts) requires a unique English description or alias, approved features and no custom instruction. Catalog membership never determines emoji accuracy.
+
+[Shared templates](../generic-content.ts) additionally require a standalone request, approved labels and speech in each language, and a single standard Unicode emoji per card. Localized labels do not identify artwork. Templates preserve the proposed symbol and its assessment together.
+
 ## Protocol
+
+The [server settings](../../README.md#configuration) control selection and validation. In batch matching, the provider accepts exactly one choice per card, either a candidate offered for that card or `null`. It maps the local candidate IDs back to the original catalog IDs before returning the result.
 
 Board drafts include one aggregate picture batch identified by the request’s `preparationId`. [`../board-preparation.ts`](../board-preparation.ts) documents batch ownership, request retries, generic reuse and cancellation. [`packages/core/src/schema.ts`](../../../../packages/core/src/schema.ts) defines the proposal contract.
 

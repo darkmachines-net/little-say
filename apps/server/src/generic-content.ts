@@ -1,4 +1,4 @@
-/** @file Restricts board templates and color picture reuse to approved vocabulary and standalone requests. */
+/** @file Admits shared art and standalone board templates with reviewed words and single Unicode emoji. */
 
 import { createHash } from 'node:crypto';
 import { cacheStore, type CacheStore } from './hosting/storage';
@@ -6,7 +6,11 @@ import { generatedBoardSchema, resolvedPictureSchema, type GeneratedBoard, type 
 import { canonicalPictureConcept, genericConcept, genericConcepts, genericWords, type GenericConcept } from './generic-concepts';
 
 /** Bump when cache/schema or semantic-approval rules invalidate previously admitted records. */
-const version = 1;
+const pictureVersion = 1;
+// Older templates replaced the proposed emoji and its assessment. Keep the independently reviewed media cache.
+const templateVersion = 2;
+const recordVersion = (name: string) => name.startsWith('template-') ? templateVersion : pictureVersion;
+const singleEmoji = new RegExp('^\\p{RGI_Emoji}$', 'v');
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 type Template = { key: string; terms: string[]; board: GeneratedBoard; pictures: { index: number; picture: ResolvedPicture }[] };
 const filler = new Set('a an the make create board soundboard with of for tiles cards tile card six 6 exactly including and please in english animals animal farm food snack household object objects routines routine construction vehicles vehicle'.split(' '));
@@ -29,7 +33,7 @@ export class GenericContent {
     for (const [name, bytes] of records) {
       try {
         const data = JSON.parse(bytes.toString());
-        if (data.version !== version) continue;
+        if (data.version !== recordVersion(name)) continue;
         if (name.startsWith('template-')) {
           const board = this.sanitize(generatedBoardSchema.parse(data.board));
           if (board && /^[a-f0-9]{64}$/.test(data.key) && name === `template-${data.key}.json` && Array.isArray(data.terms) && data.terms.every((term: unknown) => typeof term === 'string' && genericTokens.has(term))) {
@@ -46,18 +50,18 @@ export class GenericContent {
     }
   }
   private async write(name: string, value: unknown) {
-    await this.storage.write(name, JSON.stringify({ version, ...value as object }));
+    await this.storage.write(name, JSON.stringify({ version: recordVersion(name), ...value as object }));
   }
   private requestKey(request: ProposalRequest): string | undefined {
     if (request.board || request.conversation?.draft || request.conversation?.history.length) return undefined;
     // A closed vocabulary admits generic English requests only. Other requests still draft normally.
     const words = genericWords(request.prompt).replace(/[.,!?:;]/g, '').split(/\s+/);
     if (!words.length || words.some(word => !filler.has(word) && !genericTokens.has(word))) return undefined;
-    return digest({ version, prompt: genericWords(request.prompt), languages: request.languageProfile ?? null, pictures: request.picturePolicy ?? null });
+    return digest({ version: templateVersion, prompt: genericWords(request.prompt), languages: request.languageProfile ?? null, pictures: request.picturePolicy ?? null });
   }
   /**
-   * Admit only reviewed concepts, approved labels/speech and public language tags. Reconstruct titles,
-   * emoji and concept metadata; exclude personal instructions, protected pictures and existing IDs.
+   * Check each label and spoken variant in its own language. An emoji must be a single standardized
+   * sequence with no additional text. Rebuild titles and search metadata from admitted vocabulary.
    * Model vocabulary and client flags alone cannot authorize cross-user reuse.
    */
   private sanitize(board: GeneratedBoard): GeneratedBoard | undefined {
@@ -67,20 +71,22 @@ export class GenericContent {
     const tiles = [];
     for (const tile of board.tiles) {
       const item = tile.pictureConcept && genericConcept(tile.pictureConcept, tile.pictureOptions?.instruction);
-      if (!item || tile.existingId || tile.replacePicture || tile.pictureOptions?.locked) return undefined;
-      // Short display labels are safe only after the picture concept has established its full sense.
+      if (!item || tile.existingId || tile.replacePicture || tile.pictureOptions?.locked || !singleEmoji.test(tile.emoji)) return undefined;
       const validWord = (word: string, language: string) => {
         const normalized = genericWords(word);
-        const requiredLanguage = ({ chat: 'fr', pain: 'fr', pan: 'es' } as Record<string, string>)[normalized];
-        if (requiredLanguage && language.split('-')[0] !== requiredLanguage) return false;
-        return item.aliases.includes(normalized) || (item.id === 'chicken animal' && normalized === 'chicken') || (item.id === 'concrete mixer truck' && normalized === 'concrete mixer');
+        const [locale] = language.split('-');
+        return (locale === 'en' && item.aliases.includes(normalized)) || item.labels?.[locale]?.includes(normalized);
       };
       if (!reusableLanguage(tile.language) || !validWord(tile.label, tile.language) || !validWord(tile.speech, tile.language) || tile.translations?.some(value => !reusableLanguage(value.language) || !validWord(value.label, value.language) || !validWord(value.speech, value.language))) return undefined;
-      tiles.push({ ...tile, existingId: null, emoji: item.emoji, pictureConcept: canonicalPictureConcept(item), pictureOptions: { locked: false, instruction: '', ...(tile.pictureOptions?.mode ? { mode: tile.pictureOptions.mode } : {}) } });
+      tiles.push({
+        ...tile, existingId: null,
+        pictureConcept: { ...canonicalPictureConcept(item), emojiAccurate: tile.pictureConcept!.emojiAccurate },
+        pictureOptions: { locked: false, instruction: '', ...(tile.pictureOptions?.mode ? { mode: tile.pictureOptions.mode } : {}) },
+      });
     }
     return { ...board, title: tiles.slice(0, 3).map(tile => tile.label).join(', ').slice(0, 100), explanation: 'Your board is ready to review.', tiles };
   }
-  private pictureKey(item: GenericConcept) { return digest({ version, concept: item.id, features: item.features, style: 'color' }); }
+  private pictureKey(item: GenericConcept) { return digest({ version: pictureVersion, concept: item.id, features: item.features, style: 'color' }); }
   /** Prime the distinct canonical pictures used by one draft with one hosted metadata query. */
   async loadPictures(board: GeneratedBoard) {
     if (!this.storage.shared) return;
