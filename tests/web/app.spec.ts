@@ -1,7 +1,4 @@
-/**
- * @file Exercises cross-feature editing/play, toolbar settings, card limits, modal dismissal,
- * shared languages, automatic translations, Web Audio/device speech, and offline dashboard/save recovery.
- */
+/** @file Covers board creation, editing, playback, automatic multilingual audio and offline use in the browser. */
 
 import { test, expect, type Page } from '@playwright/test';
 import { waitForAiTurn, openBoardLanguages } from './boardEditor';
@@ -478,7 +475,7 @@ test('board card menu fills missing translated audio, continues when closed, ret
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('state', 'readwrite'); const store = tx.objectStore('state'); const request = store.get('library');
       request.onsuccess = () => {
-        const library = request.result; library.settings.aiConsent = true; library.settings.voiceSources = { 'en-US': 'ai', 'es-ES': 'ai' };
+        const library = request.result; library.settings.aiConsent = true;
         library.settings.languageProfile = { languages: ['en-US', 'es-ES'], defaultLanguage: 'en-US' };
         const board = library.boards[0]; board.tiles = board.tiles.slice(0, 2); board.playLanguages = ['en-US', 'es-ES'];
         const cow = board.tiles[0]; cow.languageMode = 'board';
@@ -527,7 +524,7 @@ test('board audio retry fills only clips that automatic AI preparation could not
     const db = await new Promise<IDBDatabase>(resolve => { const request = indexedDB.open('little-say'); request.onsuccess = () => resolve(request.result); });
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('state', 'readwrite'); const store = tx.objectStore('state'); const request = store.get('library');
-      request.onsuccess = () => { const library = request.result; library.settings.aiConsent = true; library.settings.voiceSources = { 'en-US': 'ai', 'es-ES': 'ai' }; library.boards[0].tiles = library.boards[0].tiles.slice(0, 2); library.boards = [library.boards[0]]; store.put(library, 'library'); };
+      request.onsuccess = () => { const library = request.result; library.settings.aiConsent = true; library.boards[0].tiles = library.boards[0].tiles.slice(0, 2); library.boards = [library.boards[0]]; store.put(library, 'library'); };
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
     }); db.close();
   });

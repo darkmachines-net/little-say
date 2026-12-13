@@ -1,4 +1,4 @@
-/** @file Validates bundled prompt resources and substitutes named fields once without interpreting data. */
+/** @file Validates bundled server prompts and substitutes named fields once without interpreting data. */
 
 /** Load required nonempty strings from imported JSON, preserving their exact whitespace and bytes. */
 export function loadPromptResource<K extends string>(resource: unknown, keys: readonly K[], name: string): Record<K, string> {

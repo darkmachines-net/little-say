@@ -1,8 +1,6 @@
-/**
- * @file Resolves shared user languages, optional board play subsets, and new-card language defaults.
- */
+/** @file Initializes the device language profile and resolves language defaults for boards and new cards. */
 
-import { languageProfileSchema, type Board, type LanguageProfile, type Settings } from './schema';
+import { languageProfileSchema, type Board, type LanguageProfile, type Library, type Settings } from './schema';
 
 /**
  * Create a canonical single-language profile from the locale, falling back to English when it is
@@ -11,6 +9,11 @@ import { languageProfileSchema, type Board, type LanguageProfile, type Settings 
 export function initialLanguageProfile(locale = 'en-US'): LanguageProfile {
   const parsed = languageProfileSchema.safeParse({ languages: [locale], defaultLanguage: locale });
   return parsed.success ? parsed.data : { languages: ['en-US'], defaultLanguage: 'en-US' };
+}
+
+/** Start with the device locale and no boards. Account sign-in supplies starters or restores saved boards. */
+export function newLibrary(locale?: string): Library {
+  return { version: 2, boards: [], settings: { activeBoardId: null, aiConsent: false, languageProfile: initialLanguageProfile(locale) } };
 }
 
 /**

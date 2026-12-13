@@ -1,8 +1,8 @@
-/** @file Wires hosted job limits, job-specific services, image capacity, and content-free worker diagnostics. */
+/** @file Runs durable AI jobs with shared resource limits, progressive board preparation and bounded diagnostics. */
 import { resolve } from 'node:path';
 import { DatabaseError, type Pool } from 'pg';
 import { OAuthError, OpenAIError, SubjectTokenProviderError } from 'openai';
-import { type ProposalRequest, type TranslationRequest, type PictureAnalysisRequest, type PictureJobRequest, type SpeechInput, validateGeneratedBoard, validateTranslations } from '@little-say/core';
+import { type ProposalRequest, type TranslationRequest, type PictureAnalysisRequest, type PictureJobRequest, type SpeechInput, validateTranslations } from '@little-say/core';
 import { createDatabase, checkDatabase } from '../database';
 import { Accounts } from '../accounts/store';
 import { FirebaseIdentity } from '../accounts/firebase';
@@ -70,11 +70,11 @@ export type Runtime = Awaited<ReturnType<typeof hostedRuntime>>;
 
 /** Build API caches without worker-specific grants or provider credentials. */
 export function apiCaches(runtime: Pick<Runtime, 'pool' | 'objects' | 'env'>) {
-  return { pictures: new PictureJobs(new DatabaseCache(runtime.pool, runtime.objects, 'pictures'), undefined, runtime.env.AAC_IMAGE_GENERATION !== 'false'),
+  return { pictures: new PictureJobs(new DatabaseCache(runtime.pool, runtime.objects, 'pictures')),
     speechCache: new SpeechCache(new DatabaseCache(runtime.pool, runtime.objects, 'speech'), speechProfile(runtime.env), null) };
 }
 
-/** Publish board words early and run independent image misses through the shared account and service budgets. */
+/** Execute a claimed operation, publishing board words early and running independent image misses through the shared account and service budgets. */
 export async function executeJob(runtime: Pick<Runtime, 'pool' | 'objects' | 'jobs' | 'env'>, job: Job, signal: AbortSignal) {
   const { pool, objects, jobs, env } = runtime;
   const fixture = env.AAC_AI_FIXTURES === 'true' ? fixtureProviders() : undefined;
@@ -98,20 +98,19 @@ export async function executeJob(runtime: Pick<Runtime, 'pool' | 'objects' | 'jo
   const pictureProvider: PictureProvider | undefined = rawPictures && {
     ...rawPictures,
     /** Hold capacity only for the paid image generation call; keep caching and validation independent. */
-    generate(concept, style, imageSignal) {
+    generate(concept, imageSignal) {
       const combined = AbortSignal.any([signal, imageSignal]);
-      return jobs.images.run(job, combined, () => rawPictures.generate(concept, style, combined));
+      return jobs.images.run(job, combined, () => rawPictures.generate(concept, combined));
     },
   };
-  const pictures = new PictureJobs(new DatabaseCache(pool, objects, 'pictures', job.account_id), pictureProvider, env.AAC_IMAGE_GENERATION !== 'false', 1);
+  const pictures = new PictureJobs(new DatabaseCache(pool, objects, 'pictures', job.account_id), pictureProvider, env.AAC_IMAGE_GENERATION !== 'false');
   let preparation: BoardPreparation | undefined;
   const cancel = () => preparation?.close();
   try {
     if (job.kind === 'review') return { rejected: await pictures.review((job.input as { cards: Parameters<PictureJobs['review']>[0] }).cards) };
-    if (job.kind === 'picture') return await pictures.resolve(job.input as PictureJobRequest, signal, async () => { signal.throwIfAborted(); });
+    if (job.kind === 'picture') return await pictures.resolve(job.input as PictureJobRequest, signal);
     if (!provider) throw new ProviderUnavailable('AI unavailable.');
     const input = { ...job.input as ProposalRequest, preparationId: job.id };
-    if (!provider.prepare) return { boardId: input.board?.id ?? null, baseRevision: input.board?.revision ?? null, proposal: validateGeneratedBoard(await provider.propose(input), input.board) };
 
     const content = new GenericContent(new DatabaseCache(pool, objects, 'generic-v1'));
     const imageConcurrency = Math.min(jobs.limits.accountImageConcurrency, jobs.limits.serviceImageConcurrency);
@@ -122,7 +121,7 @@ export async function executeJob(runtime: Pick<Runtime, 'pool' | 'objects' | 'jo
     await jobs.progress(job, result);
     await preparation.drain(job.id, signal);
     return { ...result, preparation: await preparation.status(job.id) };
-  } finally { signal.removeEventListener('abort', cancel); preparation?.close(); pictures.close(); }
+  } finally { signal.removeEventListener('abort', cancel); preparation?.close(); }
 }
 
 /** Heartbeat and settle a claim once, logging only bounded diagnostic fields when work halts. */

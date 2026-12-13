@@ -1,4 +1,4 @@
-/** @file Shows playable boards, background AI status, first-restore recovery, and the Settings entry point. */
+/** @file Shows recent and favorite boards, saved workspace entry, and per-board actions. */
 
 import { useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View, useWindowDimensions } from 'react-native';
@@ -35,7 +35,7 @@ export function Dashboard({ library, audio, aiActivity, sync, onOpen, onPlay, on
   const menuBoard = menuSource && boardWithProfileLanguages(menuSource, library.settings);
   const wide = width > 620;
   const columns = width > 1050 ? 3 : wide ? 2 : 1;
-  const createLabel = library.creationDraft || library.boardCreationDraft ? 'Resume draft' : 'New board';
+  const createLabel = library.creationDraft ? 'Resume draft' : 'New board';
   // Stable ties preserve the existing order for boards with no recorded creation or play.
   const boards = [...library.boards].sort((a, b) => (library.boardLastPlayedAt?.[b.id] ?? 0) - (library.boardLastPlayedAt?.[a.id] ?? 0));
   const recent = boards[0] && library.boardLastPlayedAt?.[boards[0].id] !== undefined ? boards[0] : undefined;
@@ -72,6 +72,6 @@ export function Dashboard({ library, audio, aiActivity, sync, onOpen, onPlay, on
         <Button icon={Plus} onPress={onCompose}>{createLabel}</Button>
       </View>
     </View>}
-    {menuBoard && <BoardMenu key={menuBoard.id} board={menuBoard} settings={library.settings} audio={audio} onDelete={() => { onDelete(menuBoard.id); setMenuId(null); }} onClose={() => setMenuId(null)} />}
+    {menuBoard && <BoardMenu key={menuBoard.id} board={menuBoard} audio={audio} onDelete={() => { onDelete(menuBoard.id); setMenuId(null); }} onClose={() => setMenuId(null)} />}
   </View>;
 }

@@ -1,8 +1,8 @@
-/** @file Defines persisted library ownership and AI payload schemas, including backward-compatible parsing and revision-safe proposals. */
+/** @file Validates libraries, saved board revisions and the combined word and picture preparation contract. */
 
 import { z } from 'zod';
 import { MAX_PHOTO_ZOOM } from './photo';
-import { picturePolicySchema, pictureOptionsSchema, pictureConceptSchema, pictureModeSchema, pictureStyleSchema, libraryPictureSchema, generatedPictureSchema, unresolvedPictureSchema, pictureBatchSchema } from './pictures';
+import { picturePolicySchema, pictureOptionsSchema, pictureConceptSchema, pictureModeSchema, libraryPictureSchema, generatedPictureSchema, unresolvedPictureSchema, pictureBatchSchema } from './pictures';
 
 export const MAX_TILES = 24;
 /** Maximum number of languages selectable in the shared user profile. */
@@ -55,23 +55,9 @@ export const draftBoardSchema = boardFields.extend({ tiles: z.array(tileSchema).
 const boardSuggestionSchema = z.object({ base: draftBoardSchema, board: boardSchema });
 export type BoardSuggestion = z.infer<typeof boardSuggestionSchema>;
 const settingsSchema = z.object({
-  backendUrl: z.string().max(500), voices: z.record(z.string(), z.string()),
   activeBoardId: z.string().nullable(), aiConsent: z.boolean(),
-  autoSpeech: z.boolean().default(true),
-  // Read retired media preferences for compatibility; device loading restores the app defaults.
-  voiceSources: z.record(z.string(), z.enum(['ai', 'device'])).optional(),
-  pictureDefaults: picturePolicySchema.optional(),
-  // Read older libraries losslessly; picture source now governs generation instead of this legacy flag.
-  autoImages: z.boolean().optional(),
   boardLanguages: z.record(z.string(), languageSchema).optional(),
   languageProfile: languageProfileSchema.optional(),
-});
-const starterTopicSchema = z.enum(['farm', 'everyday', 'family']);
-export type StarterTopic = z.infer<typeof starterTopicSchema>;
-export const starterTopicsSchema = z.array(starterTopicSchema).min(1).max(3).refine(topics => new Set(topics).size === topics.length);
-const setupSchema = z.object({
-  stage: z.enum(['languages', 'boards']), topics: starterTopicsSchema,
-  drafts: z.array(z.object({ topic: starterTopicSchema, board: boardSchema })).max(3).refine(drafts => new Set(drafts.map(draft => draft.topic)).size === drafts.length),
 });
 export const syncAssetSchema = z.object({
   kind: z.enum(['photo', 'picture', 'speech']),
@@ -113,21 +99,18 @@ export const generatedBoardSchema = z.object({
   picturePolicy: picturePolicySchema.optional(),
   tiles: z.array(z.object({ existingId: z.string().nullable(), label: z.string(), speech: z.string(), language: z.string(), emoji: z.string(), color: z.enum(colors), pictureOptions: pictureOptionsSchema.optional(), replacePicture: z.boolean().optional(), pictureConcept: pictureConceptSchema.optional(), languageMode: z.enum(['fixed', 'board']).optional(), translations: z.array(z.object({ language: z.string(), label: z.string(), speech: z.string() })).optional() })),
 });
-// The API's strict output schema requires every property, while saved/older
-// proposal envelopes remain readable without the new optional language fields.
-export const aiGeneratedBoardSchema = generatedBoardSchema.omit({ picturePolicy: true }).extend({
+// The provider returns words and visual concepts together. Every model output property must be present.
+export const aiPreparedBoardSchema = generatedBoardSchema.extend({
   playLanguages: z.array(z.string()),
-  tiles: z.array(generatedBoardSchema.shape.tiles.element.omit({ pictureOptions: true, replacePicture: true, pictureConcept: true }).extend({ languageMode: z.enum(['fixed', 'board']), translations: z.array(z.object({ language: z.string(), label: z.string(), speech: z.string() })) })),
-});
-export const aiPictureGeneratedBoardSchema = aiGeneratedBoardSchema.extend({
   picturePolicy: picturePolicySchema,
-  tiles: z.array(aiGeneratedBoardSchema.shape.tiles.element.extend({ pictureInstruction: z.string(), pictureMode: pictureModeSchema.nullable(), pictureStyle: pictureStyleSchema.nullable(), replacePicture: z.boolean() })),
-});
-export const aiPreparedBoardSchema = aiPictureGeneratedBoardSchema.extend({
-  tiles: z.array(aiPictureGeneratedBoardSchema.shape.tiles.element.extend({ pictureConcept: pictureConceptSchema })),
+  tiles: z.array(generatedBoardSchema.shape.tiles.element.omit({ pictureOptions: true }).extend({
+    languageMode: z.enum(['fixed', 'board']), translations: z.array(z.object({ language: z.string(), label: z.string(), speech: z.string() })),
+    pictureInstruction: z.string(), pictureMode: pictureModeSchema.nullable(),
+    replacePicture: z.boolean(), pictureConcept: pictureConceptSchema,
+  })),
 });
 /**
- * Proposal envelopes keep preparation fields optional for older clients/servers. Picture references
+ * The same envelope holds an in-progress server batch and a locally materialized draft. Picture references
  * require verified local downloads before saving; speech references are cache hits only. Timing is in
  * milliseconds. Working preparations use one aggregate poll loop via GET /api/pictures/batches/:id;
  * POST /api/pictures/batches/:id/cancel stops outstanding work.
@@ -148,23 +131,8 @@ const creationDraftSchema = z.object({
   history: z.array(conversationTurnSchema).max(MAX_AI_TURNS).optional(), reply: z.string().max(1000).optional(),
 });
 export type CreationDraft = z.infer<typeof creationDraftSchema>;
-// Creation drafts are device-local and written only after Save draft. Active provider operations
-// are never restored; downloaded pictures and the last completed conversation remain usable.
-export const boardCreationDraftSchema = z.object({
-  prompt: z.string().max(4000), history: z.array(conversationTurnSchema).max(MAX_AI_TURNS),
-  draft: proposalSchema.omit({ preparation: true, speech: true, timing: true }).nullable(),
-  picturePolicy: picturePolicySchema, clarifying: z.boolean(),
-}).refine(value => Boolean(value.prompt.trim() || value.history.length || value.draft), 'There is no draft progress to save.')
-  .superRefine((value, ctx) => {
-    if (!value.draft) return;
-    try {
-      if (value.draft.boardId !== null || value.draft.baseRevision !== null || value.draft.proposal.needsClarification) throw new Error('Expected a new board draft.');
-      validateGeneratedBoard(value.draft.proposal, null);
-    } catch { ctx.addIssue({ code: 'custom', message: 'The saved creation draft is invalid.', path: ['draft'] }); }
-  });
 export const librarySchema = z.object({
-  version: z.literal(2), boards: z.array(boardSchema), settings: settingsSchema, setup: setupSchema.optional(),
-  boardCreationDraft: boardCreationDraftSchema.optional(),
+  version: z.literal(2), boards: z.array(boardSchema), settings: settingsSchema,
   creationDraft: creationDraftSchema.optional(),
   // Device usage belongs outside board content, revisions, AI requests, and undo.
   boardLastPlayedAt: z.record(z.string(), z.number().int().nonnegative()).optional(),
@@ -187,9 +155,8 @@ const storedLibrarySchema = librarySchema.extend({
 });
 export const proposalRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(4000), board: boardContextSchema.nullable(), languageProfile: languageProfileSchema.optional(),
-  picturePolicy: picturePolicySchema.optional(), pictureCapability: z.literal(1).optional(),
+  picturePolicy: picturePolicySchema.optional(),
   preparationId: z.string().uuid().optional(),
-  previousPreparationId: z.string().uuid().optional(),
   // Each request is bound to its source-board snapshot. Existing tile IDs refer to that snapshot,
   // so a refinement cannot accidentally reuse a replaced tile's photo.
   conversation: z.object({ history: z.array(conversationTurnSchema).max(MAX_AI_TURNS - 1), draft: generatedBoardSchema.nullable() }).optional(),

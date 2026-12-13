@@ -1,4 +1,4 @@
-/** @file Verifies shared-device isolation, durable starter installation, repeat-login preservation, throttled backups, speech refresh across retries, and account gates. */
+/** @file Verifies starter installation before verification, retained edits and deletions, account isolation, backup retries and speech refresh. */
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -87,7 +87,7 @@ it('starts backup after sign-in without a separate action and stops after sign-o
   await advance(30000); expect(mocks.sync).toHaveBeenCalledOnce(); expect(mocks.save).toHaveBeenLastCalledWith(null);
 });
 
-it.each(['android', 'web'])('installs starters before entering Home on %s without waiting for verification', async platform => {
+it.each(['android', 'ios', 'web'])('installs starters before entering Home on %s without waiting for verification', async platform => {
   state.OS = platform;
   if (platform === 'web') {
     vi.stubGlobal('navigator', { onLine: true }); vi.stubGlobal('document', { hidden: false });
@@ -99,7 +99,7 @@ it.each(['android', 'web'])('installs starters before entering Home on %s withou
   mocks.authenticate.mockResolvedValue({ ...signedIn, starterSnapshot });
   await mount(null);
   await act(async () => controller.authenticate('register', 'parent@example.test', 'password'));
-  expect(library.boards).toEqual(starterSnapshot.boards); expect(library.setup).toBeUndefined();
+  expect(library.boards).toEqual(starterSnapshot.boards);
   expect(library.settings.languageProfile?.defaultLanguage).toBe('fr-FR');
   expect(library.sync?.snapshot).toEqual(starterSnapshot);
   expect(mocks.save).toHaveBeenCalledWith(signedIn);
@@ -111,7 +111,7 @@ it.each(['android', 'web'])('installs starters before entering Home on %s withou
   expect(library.boards.map(board => board.title)).toEqual(['My animals']);
   library = { ...library, boards: [] }; store.library = store.current.current = library;
   await act(async () => controller.authenticate('login', 'parent@example.test', 'password'));
-  expect(library.boards).toEqual([]); expect(library.setup).toBeUndefined();
+  expect(library.boards).toEqual([]);
 });
 
 it('preserves owned boards and retries a failed starter save before remembering sign-in', async () => {
