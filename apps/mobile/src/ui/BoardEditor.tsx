@@ -1,4 +1,4 @@
-/** @file Coordinates manual edits, streamed AI previews, background activity, and unfinished-draft retention. */
+/** @file Coordinates board edits, automatic AI previews, per-board audio and saved creation workspaces. */
 
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type ViewInstance } from 'react-native';
@@ -191,7 +191,7 @@ export function BoardEditor({ board: savedBoard, settings, audio, aiActivity, tr
     {settingsOpen && <Sheet title="Board settings" onClose={() => setSettingsOpen(false)}>
       <Button kind="secondary" icon={Languages} disabled={blocked || !board.tiles.length} onPress={() => { setSettingsOpen(false); setLanguagesOpen(true); }}>Languages</Button>
       <Button kind="secondary" disabled={blocked || Boolean(assistant.suggestion)} onPress={() => { setSettingsOpen(false); setAutomaticPictures(false); setPictureTarget(undefined); setPictures(board); }}>Pictures</Button>
-      <BoardAudio board={board} settings={settings} audio={audio} disabled={blocked} />
+      <BoardAudio board={board} audio={audio} disabled={blocked} />
       <View style={{ gap: 8 }}><Button kind="ghost" icon={Copy} disabled={blocked || !savedBoard.tiles.length || Boolean(assistant.suggestion)} onPress={() => { setSettingsOpen(false); onDuplicate(); }}>Duplicate board</Button><Button kind="danger" icon={Trash2} disabled={blocked} onPress={() => { setSettingsOpen(false); setDeleting(true); }}>Delete board</Button></View>
     </Sheet>}
     {languagesOpen && <BoardLanguages board={board} settings={settings} onChange={onChange} onManageLanguages={() => { setLanguagesOpen(false); onPrepareTranslations(); onStopPreview(); onManageLanguages(); }} onClose={() => { setLanguagesOpen(false); onPrepareTranslations(); }} />}

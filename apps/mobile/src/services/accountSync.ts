@@ -1,4 +1,4 @@
-/** @file Exchanges owner-scoped snapshots and reuses verified asset hashes within each sync to preserve local edits and offline playback. */
+/** @file Pins account traffic to its issuing server and verifies asset hashes during snapshot sync. */
 
 import * as Crypto from 'expo-crypto';
 import { boardAssetKeys, mergeAssets, mergeBoards, syncSnapshotSchema, type Board, type Library, type SyncAsset, type SyncSnapshot } from '@little-say/core';
@@ -7,13 +7,13 @@ import { apiFetch } from './api';
 import { type AccountSession } from './accountSession';
 import { accountAuthHeaders } from './firebaseAccount';
 
-/** Call only the session's original server; browsers send their HttpOnly cookie and native sends its token. */
+/** Send account requests to the session origin even with a development override. Browsers use cookies and native clients use tokens. */
 export async function accountRequest(session: AccountSession, path: string, body?: unknown, signal?: AbortSignal) {
-  return apiFetch(session.server, `/api/account${path}`, {
-    credentials: 'include', method: body === undefined ? 'GET' : 'POST',
+  return apiFetch(`/api/account${path}`, {
+    server: session.server, signal, credentials: 'include', method: body === undefined ? 'GET' : 'POST',
     headers: { 'X-Little-Say-Account': session.account.id, ...await accountAuthHeaders(session, body !== undefined), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }, signal, true);
+  });
 }
 /** Compute the shared SHA-256 asset identity on both native and web. */
 async function assetHash(bytes: Uint8Array) {

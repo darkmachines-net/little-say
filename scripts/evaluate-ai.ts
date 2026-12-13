@@ -1,8 +1,4 @@
-/**
- * @file Runs billable AI board evaluations for multilingual boards and prints results and timing
- * to standard output. `npm run eval:ai -- --prepared` exercises combined drafting with picture concepts
- * and its conversational refinements; omitting the flag exercises the original proposal protocol.
- */
+/** @file Runs billable evaluations of combined board drafting and conversational refinement, reporting quality and timing. */
 
 import { starterLibrary } from '../tests/fixtures/library';
 import { fileURLToPath } from 'node:url';
@@ -11,15 +7,14 @@ import { loadDevelopmentEnv, withDevelopmentApiKey } from './dev-config';
 import { openAIProvider } from '../apps/server/src/provider';
 import { boardContext, validateGeneratedBoard, type GeneratedBoard, type ProposalRequest } from '@little-say/core';
 const env = await withDevelopmentApiKey(await loadDevelopmentEnv(fileURLToPath(new URL('../', import.meta.url))));
-const prepared = process.argv.includes('--prepared');
 const provider = openAIProvider(env, event => console.log(JSON.stringify({ service: 'boards', ...event })));
 if (!provider) { console.error('Set AAC_OPENAI_KEY or OPENAI_API_KEY to run the live evaluation. This script makes billable API requests.'); process.exit(1); }
-const propose = (request: ProposalRequest) => prepared ? provider.prepare!({ ...request, pictureCapability: 1 }, []) : provider.propose(request);
+const propose = (request: ProposalRequest) => provider.prepare(request, []);
 const farm = starterLibrary().boards[0];
 const languageProfile = { languages: ['fr-FR', 'es-ES'], defaultLanguage: 'fr-FR' };
 const fixtures: { name: string; request: ProposalRequest; check: (value: GeneratedBoard) => boolean; followups?: { prompt: string; check: (value: GeneratedBoard) => boolean }[] }[] = [
-  { name: 'Picture preferences in prompts and card-specific refinements', request: { prompt: 'Make two cards: excavator and bulldozer. Use only free library pictures.', board: null, pictureCapability: 1, picturePolicy: { mode: 'auto', style: 'color', consistent: true } }, check: value => value.tiles.length === 2 && value.picturePolicy?.mode === 'library' && value.picturePolicy.style === 'color', followups: [
-    { prompt: 'Keep both cards. For the excavator only, use a generated illustration with tracks and a long digging arm. Keep the other picture settings.', check: value => value.picturePolicy?.mode === 'library' && value.picturePolicy.style === 'color' && value.tiles.some(tile => /excavator/i.test(tile.label) && tile.pictureOptions?.mode === 'generated' && !tile.pictureOptions.style && /arm/i.test(tile.pictureOptions.instruction)) },
+  { name: 'Picture preferences in prompts and card-specific refinements', request: { prompt: 'Make two cards: excavator and bulldozer. Use only free library pictures.', board: null, picturePolicy: { mode: 'auto' } }, check: value => value.tiles.length === 2 && value.picturePolicy?.mode === 'library', followups: [
+    { prompt: 'Keep both cards. For the excavator only, use a generated illustration with tracks and a long digging arm. Keep the other picture settings.', check: value => value.picturePolicy?.mode === 'library' && value.tiles.some(tile => /excavator/i.test(tile.label) && tile.pictureOptions?.mode === 'generated' && /arm/i.test(tile.pictureOptions.instruction)) },
   ] },
   { name: 'Conversation clarification and multilingual refinements', request: { prompt: 'Create exactly 30 farm animal cards on one board.', board: null, languageProfile }, check: value => value.needsClarification && value.tiles.length === 0, followups: [
     { prompt: 'Just three then: cow, sheep, horse.', check: value => !value.needsClarification && value.tiles.length === 3 && value.tiles.every(t => t.language === 'fr-FR' && t.translations?.some(v => v.language === 'es-ES')) },
@@ -66,5 +61,5 @@ for (const fixture of selectedFixtures) {
   } catch (e) { failures++; console.error(JSON.stringify({ fixture: fixture.name, passed: false, error: 'Provider request or output validation failed', type: (e as Error).name, validation: e instanceof ZodError ? e.issues.map(issue => ({ path: issue.path, message: issue.message })) : undefined, status: (e as { status?: number }).status, code: (e as { code?: string }).code })); }
 }
 durations.sort((a, b) => a - b);
-console.log(JSON.stringify({ model: prepared ? env.OPENAI_DRAFT_MODEL || 'gpt-6-luna' : env.OPENAI_BOARD_MODEL || 'gpt-6.1-sol', effort: prepared ? env.OPENAI_DRAFT_REASONING_EFFORT || 'none' : env.OPENAI_REASONING_EFFORT || 'low', fixtures: selectedFixtures.length, failures, medianMs: durations[Math.floor(durations.length / 2)] ?? null }));
+console.log(JSON.stringify({ model: env.OPENAI_DRAFT_MODEL || 'gpt-6-luna', effort: env.OPENAI_DRAFT_REASONING_EFFORT || 'none', refinementModel: env.OPENAI_BOARD_MODEL || 'gpt-6.1-sol', fixtures: selectedFixtures.length, failures, medianMs: durations[Math.floor(durations.length / 2)] ?? null }));
 process.exitCode = failures ? 1 : 0;

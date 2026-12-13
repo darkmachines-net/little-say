@@ -1,4 +1,4 @@
-/** @file Centers picture preparation feedback over artwork, including replacement overlays and reduced-motion support. */
+/** @file Displays queued, lookup, generation and download states over new and replacement pictures. */
 import { useEffect, useRef } from 'react';
 import { AccessibilityInfo, Animated, Platform, Text, View } from 'react-native';
 import Sparkles from 'lucide-react-native/icons/sparkles';
@@ -17,11 +17,11 @@ function ActivePicture() {
   return <Animated.View testID="picture-active-animation" accessible={false} style={{ opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }), transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1.1] }) }] }}><Sparkles size={14} color={theme.accent} /></Animated.View>;
 }
 
-/** Center pending work over its picture frame; replacements use a readable overlay and finished pictures stay unobstructed. */
+/** Show picture work in the frame, respecting reduced motion and leaving finished pictures unobstructed. */
 export function PictureStatus({ state, replacing = false, compact = false }: { state: PictureTileState; replacing?: boolean; compact?: boolean }) {
   if (state === 'ready' || state === 'fallback') return null;
-  const active = state === 'working' || state === 'finding' || state === 'generating' || state === 'loading';
-  const label = replacing ? state === 'queued' ? 'Replacement queued' : 'Replacing picture' : state === 'finding' ? 'Finding a picture' : state === 'generating' ? 'Generating illustration' : state === 'loading' ? 'Loading picture' : active ? 'Improving picture' : 'Queued';
+  const active = state !== 'queued';
+  const label = replacing ? state === 'queued' ? 'Replacement queued' : 'Replacing picture' : state === 'finding' ? 'Finding a picture' : state === 'generating' ? 'Generating illustration' : state === 'loading' ? 'Loading picture' : 'Queued';
   return <View testID="picture-work-status" pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', padding: 4 }}>
     <View style={{ flexDirection: compact ? 'row' : 'column', alignItems: 'center', justifyContent: 'center', gap: compact ? 4 : 6, maxWidth: '100%', borderRadius: 10, padding: compact ? 3 : 8, backgroundColor: replacing ? 'rgba(255, 255, 255, 0.92)' : 'transparent' }}>
       {active && <ActivePicture />}<Text style={{ color: theme.ink, fontSize: 11, fontWeight: '600', textAlign: 'center', flexShrink: 1 }}>{label}</Text>

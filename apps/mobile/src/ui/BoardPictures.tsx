@@ -1,4 +1,4 @@
-/** @file Edits empty-board picture defaults and stages picture improvements for revision-checked apply. */
+/** @file Stages a board picture policy and revision-checked changes using Automatic for unconfigured boards. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
@@ -13,7 +13,7 @@ import { styles } from './theme';
 export function BoardPictures({ board, currentRevision, automatic = false, changedTileId, settings, onConsent, onApply, onClose }: { board: Board; currentRevision: number; automatic?: boolean; changedTileId?: string; settings: Settings; onConsent: () => Promise<void>; onApply: (draft: Board, baseRevision: number) => void; onClose: () => void }) {
   const [source] = useState(board);
   const [draft, setDraft] = useState(board);
-  const [policy, setPolicy] = useState(board.picturePolicy ?? settings.pictureDefaults ?? defaultPicturePolicy);
+  const [policy, setPolicy] = useState(board.picturePolicy ?? defaultPicturePolicy);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [issues, setIssues] = useState<string[]>([]);
@@ -27,12 +27,12 @@ export function BoardPictures({ board, currentRevision, automatic = false, chang
     setBusy(true); setIssues([]); setPrepared(false);
     try {
       if (!settings.aiConsent) await onConsent();
-      const result = await prepareBoardPictures({ ...source, picturePolicy: policy }, { ...settings, aiConsent: true }, { restyle, forceIds: changedTileId ? new Set([changedTileId]) : undefined, signal: controller.signal, progress: setMessage });
+      const result = await prepareBoardPictures({ ...source, picturePolicy: policy }, { restyle, forceIds: changedTileId ? new Set([changedTileId]) : undefined, signal: controller.signal, progress: setMessage });
       if (request.current !== controller || controller.signal.aborted) return;
       setDraft(result.board); setIssues(result.issues); setPrepared(true);
     } catch (error) { if (!controller.signal.aborted) setIssues([(error as Error).message]); }
     finally { if (request.current === controller) { request.current = null; setBusy(false); setMessage(''); } }
-  }, [changedTileId, onConsent, policy, settings, source]);
+  }, [changedTileId, onConsent, policy, settings.aiConsent, source]);
   useEffect(() => { if (automatic && !started.current) { started.current = true; void prepare(false); } }, [automatic, prepare]);
   return <Sheet title="Board pictures" onClose={close} wide footer={<Button disabled={busy || (Boolean(source.tiles.length) && !prepared)} onPress={() => { if (currentRevision !== source.revision) { setIssues(['This board changed. Close and reopen Pictures to keep your latest edits.']); return; } onApply(source.tiles.length ? draft : { ...source, picturePolicy: policy }, source.revision); onClose(); }}>{source.tiles.length ? 'Apply pictures' : 'Save picture settings'}</Button>}>
     <PicturePreferences value={policy} disabled={busy} onChange={value => { setPolicy(value); setPrepared(false); }} />

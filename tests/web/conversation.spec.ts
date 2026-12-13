@@ -1,4 +1,4 @@
-/** @file Verifies AI input and disclosure, manual controls, automatic turns, undo, save recovery and keyboard layouts. */
+/** @file Checks conversational board edits, clarification history and automatic saves with normal media defaults. */
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { waitForAiTurn } from './boardEditor';
 import { mkdir } from 'node:fs/promises';
@@ -28,7 +28,7 @@ async function add(page: Page, label: string) {
   const close = page.getByRole('button', { name: 'Close Board pictures', exact: true });
   if (await close.count()) await close.click();
 }
-test.beforeEach(async ({ page }) => { await openExistingLibrary(page, { voiceSources: { 'en-US': 'device', 'ru-RU': 'device' } }); });
+test.beforeEach(async ({ page }) => { await openExistingLibrary(page); });
 
 test('one entry opens an empty local draft; direct creation needs no AI and cancel adds nothing', async ({ page }) => {
   let requests = 0;

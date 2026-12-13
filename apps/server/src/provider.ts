@@ -1,7 +1,4 @@
-/**
- * @file Requests authenticated OpenAI boards and translations, normalizing picture choices for both
- * synchronous proposals and prepared drafts.
- */
+/** @file Requests cancellable board drafts with picture concepts and separate translations from OpenAI. */
 
 import { boardPrompts, picturePrompts, preparationPrompts } from './prompts';
 import { genericConceptInstructions } from './generic-concepts';
@@ -10,26 +7,20 @@ import OpenAI from 'openai';
 import { openAICredential } from './openai-auth';
 import { type z } from 'zod';
 import { zodTextFormat } from 'openai/helpers/zod';
-import { aiGeneratedBoardSchema, aiPictureGeneratedBoardSchema, aiPreparedBoardSchema, generatedTranslationsSchema, type GeneratedBoard, type ProposalRequest, type TranslationRequest, type GeneratedTranslations } from '@little-say/core';
+import { aiPreparedBoardSchema, generatedTranslationsSchema, type GeneratedBoard, type ProposalRequest, type TranslationRequest, type GeneratedTranslations } from '@little-say/core';
 
 export interface AiProvider {
-  /**
-   * Generate a structured board draft or clarification from the parent prompt and optional conversation
-   * context.
-   */
-  propose(request: ProposalRequest): Promise<GeneratedBoard>;
-  /** Produce words and concepts in one cancellable call; templates are sanitized server-owned hints. */
-  prepare?(request: ProposalRequest, templates: GeneratedBoard[], signal?: AbortSignal): Promise<GeneratedBoard>;
+  /** Produce words and concepts in one cancellable call using sanitized, server-owned templates. */
+  prepare(request: ProposalRequest, templates: GeneratedBoard[], signal?: AbortSignal): Promise<GeneratedBoard>;
   /** Generate the requested tile-language pairs when translation is supported by the provider. */
   translate?(request: TranslationRequest): Promise<GeneratedTranslations>;
 }
 
-// Both board protocols use the same picture protection rules and always create color artwork.
-function normalizePictureDraft(draft: z.infer<typeof aiPictureGeneratedBoardSchema>, request: ProposalRequest): GeneratedBoard {
+// Preserve prior locks unless the parent explicitly requests a different picture.
+function normalizePictureDraft(draft: z.infer<typeof aiPreparedBoardSchema>, request: ProposalRequest): GeneratedBoard {
   return {
     ...draft,
-    picturePolicy: { ...draft.picturePolicy, style: 'color' },
-    tiles: draft.tiles.map(({ pictureInstruction, pictureMode, pictureStyle: _style, replacePicture, ...tile }) => {
+    tiles: draft.tiles.map(({ pictureInstruction, pictureMode, replacePicture, ...tile }) => {
       const previous = request.conversation?.draft?.tiles.find(value => value.existingId !== null && value.existingId === tile.existingId)
         ?? request.board?.tiles.find(value => value.id === tile.existingId);
       return {
@@ -51,18 +42,20 @@ function normalizePictureDraft(draft: z.infer<typeof aiPictureGeneratedBoardSche
  * response content; transport and structured-output parsing are measured separately without retries.
  * Initial preparation uses OPENAI_DRAFT_MODEL (gpt-6-luna) and OPENAI_DRAFT_REASONING_EFFORT (none).
  * Refinements and translations retain OPENAI_BOARD_MODEL and OPENAI_REASONING_EFFORT.
+ * The server keeps the preparation ID local when sending a draft request to the model.
  */
 export function openAIProvider(env: NodeJS.ProcessEnv, metric?: (event: DraftMetric) => void): AiProvider | null {
   const apiKey = openAICredential(env);
   if (!apiKey) return null;
   const client = new OpenAI({ apiKey, timeout: 45000, maxRetries: 0 });
   return {
+    /** Draft from board content and templates, omitting the internal batch identifier. */
     async prepare(request, templates, signal) {
       const started = Date.now();
       const initial = !request.board && !request.conversation?.draft && !request.conversation?.history.length;
       const model = initial ? env.OPENAI_DRAFT_MODEL || 'gpt-6-luna' : env.OPENAI_BOARD_MODEL || 'gpt-6.1-sol';
       const effort = initial ? env.OPENAI_DRAFT_REASONING_EFFORT || 'none' : env.OPENAI_REASONING_EFFORT || 'low';
-      const { preparationId: _id, previousPreparationId: _previous, ...input } = request;
+      const { preparationId: _id, ...input } = request;
       let stage = 'request';
       let usage: { inputTokens: number; outputTokens: number } | undefined;
       try {
@@ -87,28 +80,6 @@ export function openAIProvider(env: NodeJS.ProcessEnv, metric?: (event: DraftMet
         metric?.({ operation: initial ? 'draft' : 'refine', milliseconds: Date.now() - started, ...usage, requestId: draftRequestId(request.preparationId), outcome: 'failure', stage, failure: draftFailure(error, signal?.aborted) });
         throw error;
       }
-    },
-    async propose(request) {
-      if (request.pictureCapability === 1) {
-        const response = await client.responses.parse({
-          model: env.OPENAI_BOARD_MODEL || 'gpt-6.1-sol', reasoning: { effort: (env.OPENAI_REASONING_EFFORT || 'low') as 'low' | 'medium' | 'high' },
-          store: false, max_output_tokens: 14000,
-          input: [{ role: 'system', content: boardPrompts.instructions + boardPrompts.pictures }, { role: 'user', content: JSON.stringify(request) }],
-          text: { format: zodTextFormat(aiPictureGeneratedBoardSchema, 'picture_soundboard') },
-        });
-        const draft = response.output_parsed;
-        if (!draft || response.status !== 'completed') throw new Error('Incomplete board draft.');
-        return normalizePictureDraft(draft, request);
-      }
-      const response = await client.responses.parse({
-        model: env.OPENAI_BOARD_MODEL || 'gpt-6.1-sol',
-        reasoning: { effort: (env.OPENAI_REASONING_EFFORT || 'low') as 'low' | 'medium' | 'high' },
-        store: false, max_output_tokens: 12000,
-        input: [{ role: 'system', content: boardPrompts.instructions }, { role: 'user', content: JSON.stringify(request) }],
-        text: { format: zodTextFormat(aiGeneratedBoardSchema, 'soundboard') },
-      });
-      if (!response.output_parsed || response.status !== 'completed') throw new Error('The model did not return a complete board.');
-      return response.output_parsed;
     },
     async translate(request) {
       const response = await client.responses.parse({

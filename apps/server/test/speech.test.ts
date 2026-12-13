@@ -1,7 +1,4 @@
-/**
- * @file Verifies synthesis transcript checks, WAV encoding, durable cache behavior, and speech API
- * responses.
- */
+/** @file Verifies speech transcript checks, WAV encoding and durable cache behavior. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -9,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SpeechCache } from '../src/speech-cache';
 import { pcmToWav, speechProfile, transcriptMatches } from '../src/synthesis';
-import { createServer } from '../src/app';
 
 let directory: string;
 const profile = speechProfile({});
@@ -82,28 +78,6 @@ describe('durable speech cache', () => {
     const cache = new SpeechCache(directory, profile, vi.fn(async () => Buffer.from('<html>Not audio</html>')));
     await expect(cache.get(input)).rejects.toThrow('Invalid generated audio');
     expect(await cache.read('../../secret')).toBeNull();
-  });
-});
-
-describe('speech API', () => {
-  it('validates input, serves playable immutable audio, and sanitizes provider failures', async () => {
-    const generate = vi.fn(async () => wav());
-    const app = await createServer({ provider: null, speechCache: new SpeechCache(directory, profile, generate) });
-    const post = (payload: unknown, headers = { 'x-little-say': '1' }) => app.inject({ method: 'POST', url: '/api/speech', payload: payload as object, headers });
-    try {
-      expect((await post(input, { 'x-little-say': '0' })).statusCode).toBe(403);
-      for (const payload of [{ ...input, text: '' }, { ...input, text: 'x'.repeat(201) }, { ...input, language: '../../en' }]) expect((await post(payload)).statusCode).toBe(400);
-      expect(generate).not.toHaveBeenCalled();
-      const response = await post(input); expect(response.statusCode).toBe(200);
-      const audio = await app.inject(`/api/speech/${response.json().id}.wav`);
-      expect(audio.rawPayload).toEqual(wav()); expect(audio.headers['content-type']).toBe('audio/wav');
-      expect(audio.headers['cache-control']).toContain('immutable');
-      expect((await app.inject('/api/speech/invalid.wav')).statusCode).toBe(404);
-      generate.mockRejectedValueOnce(new Error('private text and API key'));
-      const failure = await post({ ...input, regenerate: true });
-      expect(failure.statusCode).toBe(502); expect(failure.body).not.toContain('private text');
-      expect((await post(input)).json().cacheHit).toBe(true);
-    } finally { await app.close(); }
   });
 });
 

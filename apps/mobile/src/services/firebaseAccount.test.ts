@@ -1,4 +1,4 @@
-/** @file Verifies Google exchange, unsupported-provider rejection, identity-preserving linking/deletion, browser CSRF, and cancellation/conflict handling. */
+/** @file Checks authentication, origin-bound token exchange, provider linking and fresh sign-in. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { authenticateAccount, accountError, accountDeletionProof, linkAccountProvider } from './firebaseAccount';
 import type { AccountSession } from './accountSession';
@@ -31,7 +31,7 @@ beforeEach(() => {
   mocks.initialize.mockReturnValue(auth); mocks.nativeCredential.mockResolvedValue({ credential });
   mocks.credential.mockResolvedValue({ user }); mocks.password.mockResolvedValue({ user }); mocks.popup.mockResolvedValue({ user }); mocks.token.mockResolvedValue('firebase-id-token');
   mocks.csrf.mockResolvedValue({ 'X-Little-Say-CSRF': 'csrf' });
-  mocks.fetch.mockImplementation(async (_server: string, path: string) => {
+  mocks.fetch.mockImplementation(async (path: string) => {
     if (path === '/api/account/config') return config;
     if (path === '/api/account/session') return response;
     throw new Error('Unexpected API call');
@@ -48,7 +48,7 @@ it.each([
     expect(mocks.nativeCredential).toHaveBeenLastCalledWith(provider, config);
     expect(mocks.credential).toHaveBeenLastCalledWith(auth, credential);
     expect(session).toEqual({ ...response, server, firebaseUid: user.uid, authConfig: config });
-    expect(mocks.fetch).toHaveBeenLastCalledWith(server, '/api/account/session', expect.objectContaining({ method: 'POST', body: JSON.stringify({ idToken: 'firebase-id-token', native: true }) }), undefined, true);
+    expect(mocks.fetch).toHaveBeenLastCalledWith('/api/account/session', expect.objectContaining({ server, method: 'POST', body: JSON.stringify({ idToken: 'firebase-id-token', native: true }) }));
   }
   expect(mocks.register).not.toHaveBeenCalled(); expect(mocks.password).not.toHaveBeenCalled(); expect(mocks.verify).not.toHaveBeenCalled();
   expect(mocks.popup).not.toHaveBeenCalled(); expect(mocks.signOut).not.toHaveBeenCalled();
@@ -76,7 +76,7 @@ it('retains browser popup authentication and cookie exchange without loading nat
   await authenticateAccount(server, 'login', '', '', 'google.com');
   expect(mocks.popup).toHaveBeenCalledOnce(); expect(mocks.nativeCredential).not.toHaveBeenCalled();
   expect(mocks.csrf).toHaveBeenCalledWith(server);
-  expect(mocks.fetch).toHaveBeenLastCalledWith(server, '/api/account/session', expect.objectContaining({ headers: expect.objectContaining({ 'X-Little-Say-CSRF': 'csrf' }), body: JSON.stringify({ idToken: 'firebase-id-token', native: false }) }), undefined, true);
+  expect(mocks.fetch).toHaveBeenLastCalledWith('/api/account/session', expect.objectContaining({ server, headers: expect.objectContaining({ 'X-Little-Say-CSRF': 'csrf' }), body: JSON.stringify({ idToken: 'firebase-id-token', native: false }) }));
   expect(mocks.signOut).toHaveBeenCalledWith(auth);
 });
 

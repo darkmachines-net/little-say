@@ -1,6 +1,4 @@
-/**
- * @file Stores reviewed generic pictures/templates with keyed and vocabulary-scoped retrieval; private account backups never feed reuse.
- */
+/** @file Restricts board templates and color picture reuse to approved vocabulary and standalone requests. */
 
 import { createHash } from 'node:crypto';
 import { cacheStore, type CacheStore } from './hosting/storage';
@@ -43,7 +41,7 @@ export class GenericContent {
             }
             this.templates.set(data.key, { key: data.key, terms: data.terms, board, pictures });
           }
-        } else if (name === `picture-${data.key}.json` && genericConcepts.some(item => ['color', 'line'].some(style => this.pictureKey(item, style) === data.key))) this.pictures.set(data.key, resolvedPictureSchema.parse(data.picture));
+        } else if (name === `picture-${data.key}.json` && genericConcepts.some(item => this.pictureKey(item) === data.key)) this.pictures.set(data.key, resolvedPictureSchema.parse(data.picture));
       } catch { /* Corruption is a cache miss, never permission to publish raw data. */ }
     }
   }
@@ -51,7 +49,7 @@ export class GenericContent {
     await this.storage.write(name, JSON.stringify({ version, ...value as object }));
   }
   private requestKey(request: ProposalRequest): string | undefined {
-    if (request.board || request.previousPreparationId || request.conversation?.draft || request.conversation?.history.length) return undefined;
+    if (request.board || request.conversation?.draft || request.conversation?.history.length) return undefined;
     // A closed vocabulary admits generic English requests only. Other requests still draft normally.
     const words = genericWords(request.prompt).replace(/[.,!?:;]/g, '').split(/\s+/);
     if (!words.length || words.some(word => !filler.has(word) && !genericTokens.has(word))) return undefined;
@@ -78,11 +76,11 @@ export class GenericContent {
         return item.aliases.includes(normalized) || (item.id === 'chicken animal' && normalized === 'chicken') || (item.id === 'concrete mixer truck' && normalized === 'concrete mixer');
       };
       if (!reusableLanguage(tile.language) || !validWord(tile.label, tile.language) || !validWord(tile.speech, tile.language) || tile.translations?.some(value => !reusableLanguage(value.language) || !validWord(value.label, value.language) || !validWord(value.speech, value.language))) return undefined;
-      tiles.push({ ...tile, existingId: null, emoji: item.emoji, pictureConcept: canonicalPictureConcept(item), pictureOptions: { locked: false, instruction: '', ...(tile.pictureOptions?.mode ? { mode: tile.pictureOptions.mode } : {}), ...(tile.pictureOptions?.style ? { style: tile.pictureOptions.style } : {}) } });
+      tiles.push({ ...tile, existingId: null, emoji: item.emoji, pictureConcept: canonicalPictureConcept(item), pictureOptions: { locked: false, instruction: '', ...(tile.pictureOptions?.mode ? { mode: tile.pictureOptions.mode } : {}) } });
     }
     return { ...board, title: tiles.slice(0, 3).map(tile => tile.label).join(', ').slice(0, 100), explanation: 'Your board is ready to review.', tiles };
   }
-  private pictureKey(item: GenericConcept, style: string) { return digest({ version, concept: item.id, features: item.features, style }); }
+  private pictureKey(item: GenericConcept) { return digest({ version, concept: item.id, features: item.features, style: 'color' }); }
   /** Prime the distinct canonical pictures used by one draft with one hosted metadata query. */
   async loadPictures(board: GeneratedBoard) {
     if (!this.storage.shared) return;
@@ -90,16 +88,16 @@ export class GenericContent {
     for (const tile of board.tiles) {
       const item = tile.pictureConcept && genericConcept(tile.pictureConcept, tile.pictureOptions?.instruction);
       if (!item) continue;
-      const key = this.pictureKey(item, tile.pictureOptions?.style ?? board.picturePolicy?.style ?? 'color');
+      const key = this.pictureKey(item);
       if (!this.pictures.has(key)) names.add(`picture-${key}.json`);
     }
     this.admit(await this.storage.readRecords([...names]));
     for (const name of names) this.loadedPictures.add(name);
   }
-  /** Read a canonical picture without model, neighboring-tile, or request wording fragmentation. */
-  async picture(item: GenericConcept, style = 'color'): Promise<ResolvedPicture | undefined> {
+  /** Read the reviewed color picture for one canonical concept. */
+  async picture(item: GenericConcept): Promise<ResolvedPicture | undefined> {
     await this.ready;
-    const key = this.pictureKey(item, style), name = `picture-${key}.json`;
+    const key = this.pictureKey(item), name = `picture-${key}.json`;
     if (this.storage.shared && !this.pictures.has(key) && !this.loadedPictures.has(name)) {
       this.admit(await this.storage.readRecords([name]));
       this.loadedPictures.add(name);
@@ -111,7 +109,7 @@ export class GenericContent {
     await this.ready;
     if (raw.kind === 'unresolved') return;
     const picture = raw.kind === 'generated' ? { ...raw, description: item.id } : raw;
-    const key = this.pictureKey(item, raw.style);
+    const key = this.pictureKey(item);
     await this.write(`picture-${key}.json`, { key, picture }); this.pictures.set(key, picture);
   }
   /**
@@ -141,7 +139,7 @@ export class GenericContent {
     for (const [index, tile] of board.tiles.entries()) {
       const item = genericConcept(tile.pictureConcept!)!;
       const mode = tile.pictureOptions?.mode ?? board.picturePolicy?.mode ?? 'auto';
-      const picture = await this.picture(item, tile.pictureOptions?.style ?? board.picturePolicy?.style ?? 'color');
+      const picture = await this.picture(item);
       if (picture && picture.kind !== 'unresolved' && mode !== 'emoji' && (mode !== 'library' || picture.kind === 'library') && (mode !== 'generated' || picture.kind === 'generated')) pictures.push({ index, picture });
     }
     const record = { key, terms, board, pictures }; await this.write(`template-${key}.json`, record); this.templates.set(key, record);

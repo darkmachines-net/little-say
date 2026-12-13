@@ -110,7 +110,7 @@ test('editor keeps a fixed composer and live preview safe through repeated keybo
   await page.setViewportSize({ width: 390, height: 844 });
   const device = await context.newCDPSession(page);
   await device.send('Emulation.setSafeAreaInsetsOverride', { insets: bars });
-  await openExistingLibrary(page, { voiceSources: { 'en-US': 'device' } });
+  await openExistingLibrary(page);
   const reply = 'Which animals and sounds would you like to keep on this board? '.repeat(35);
   await page.route('**/api/boards/propose', route => route.fulfill({ json: {
     boardId: route.request().postDataJSON().board.id,

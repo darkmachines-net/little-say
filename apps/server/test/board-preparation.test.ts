@@ -1,4 +1,4 @@
-/** @file Verifies early word publication, generic reuse, bundled pictures, source enforcement, cancellation, and interrupted recovery. */
+/** @file Verifies durable board previews, picture reuse and regeneration, cancellation, recovery and fair scheduling. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -13,11 +13,10 @@ import { genericConcepts, genericConcept, canonicalPictureConcept } from '../src
 import { PictureJobs } from '../src/pictures/jobs';
 import { PictureScheduler } from '../src/picture-scheduler';
 import { type PictureProvider } from '../src/pictures/provider';
-import { createServer } from '../src/app';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { vi.unstubAllGlobals(); for (const close of cleanups.splice(0).reverse()) await close(); });
-const request = (prompt = 'Make six farm animal cards'): ProposalRequest => ({ preparationId: randomUUID(), prompt, board: null, pictureCapability: 1, picturePolicy: defaultPicturePolicy });
+const request = (prompt = 'Make six farm animal cards'): ProposalRequest => ({ preparationId: randomUUID(), prompt, board: null, picturePolicy: defaultPicturePolicy });
 const draft = (names = ['cow', 'sheep', 'horse', 'rabbit', 'chicken animal', 'duck']): GeneratedBoard => ({ title: 'Our animals', explanation: 'Here is your board.', needsClarification: false, picturePolicy: defaultPicturePolicy, playLanguages: ['en-US'], tiles: names.map(name => {
   const item = genericConcepts.find(value => value.id === name)!;
   return { existingId: null, label: name === 'chicken animal' ? 'Chicken' : name, speech: name === 'chicken animal' ? 'Chicken' : name, language: 'en-US', languageMode: 'fixed', translations: [], emoji: item.emoji, color: 'sage', pictureConcept: { ...canonicalPictureConcept(item), features: [] }, pictureOptions: { instruction: '', locked: false } };
@@ -26,14 +25,14 @@ async function setup(board = draft(), overrides: Partial<PictureProvider> = {}, 
   const root = await mkdtemp(join(tmpdir(), 'little-say-preparation-'));
   const png = await sharp({ create: { width: 32, height: 32, channels: 4, background: '#ff7700' } }).png().toBuffer();
   const picturesProvider: PictureProvider = { model: 'test', analyze: vi.fn(), review: vi.fn(async () => []), select: vi.fn(async () => null), selectBatch: vi.fn(async (cards: Parameters<NonNullable<PictureProvider['selectBatch']>>[0]) => cards.map(card => ({ id: card.id, candidate: null }))), generate: vi.fn(async () => png), validate: vi.fn(async () => true), ...overrides };
-  const provider = { propose: vi.fn(async () => structuredClone(board)), prepare: vi.fn(async (_request: ProposalRequest, _templates: GeneratedBoard[] = []) => structuredClone(board)) };
+  const provider = { prepare: vi.fn(async (_request: ProposalRequest, _templates: GeneratedBoard[] = []) => structuredClone(board)) };
   const pictures = new PictureJobs(join(root, 'pictures'), picturesProvider, generation);
   vi.spyOn(pictures, 'generatedSeed').mockResolvedValue(null);
   const content = new GenericContent(join(root, 'generic'));
   const batches = join(root, 'batches');
   const preparation = new BoardPreparation(batches, provider, pictures, content, undefined, 6, metric);
-  await preparation.status('none'); await pictures.status('none'); await content.related(request());
-  cleanups.push(async () => { preparation.close(); pictures.close(); await new Promise(resolve => setTimeout(resolve, 30)); await rm(root, { recursive: true, force: true }); });
+  await preparation.status('none'); await content.related(request());
+  cleanups.push(async () => { preparation.close(); await new Promise(resolve => setTimeout(resolve, 30)); await rm(root, { recursive: true, force: true }); });
   return { root, batches, preparation, pictures, provider, picturesProvider, content, png };
 }
 async function finished(service: BoardPreparation, id: string) {
@@ -176,33 +175,27 @@ describe('fast preparation', () => {
     expect((await finished(preparation, result.preparation!.id)).tiles[0].state).toBe('fallback');
     expect(picturesProvider.generate).toHaveBeenCalledTimes(1); expect(await content.exact(input)).toBeUndefined();
   });
-  it('reuses private draft pictures only within a matching refinement and respects explicit regeneration', async () => {
+  it('keeps private picture requirements when explicitly regenerating a card', async () => {
     const board = draft(['excavator']); board.picturePolicy = { ...defaultPicturePolicy, mode: 'generated' };
     board.tiles[0].pictureOptions!.instruction = 'A purple excavator';
     const { preparation, picturesProvider, provider } = await setup(board);
     const first = await preparation.propose(request('My purple excavator'));
-    const initial = await finished(preparation, first.preparation!.id);
-    const revised = structuredClone(board); revised.tiles[0].label = 'My digger'; provider.prepare.mockResolvedValue(revised);
-    const next = await preparation.propose({ ...request('Shorten the label'), previousPreparationId: first.preparation!.id, conversation: { history: [], draft: first.proposal } });
-    expect(next.preparation!.tiles[0].result).toEqual(initial.tiles[0].result);
-    expect(picturesProvider.generate).toHaveBeenCalledOnce();
-    revised.tiles[0].replacePicture = true;
-    const replacement = await preparation.propose({ ...request('Draw it again'), previousPreparationId: next.preparation!.id, conversation: { history: [], draft: next.proposal } });
+    await finished(preparation, first.preparation!.id);
+    const revised = structuredClone(board); revised.tiles[0].replacePicture = true;
+    provider.prepare.mockResolvedValue(revised);
+    const replacement = await preparation.propose({ ...request('Draw it again'), conversation: { history: [], draft: first.proposal } });
     await finished(preparation, replacement.preparation!.id);
     expect(picturesProvider.generate).toHaveBeenCalledTimes(2);
-    expect(picturesProvider.generate).toHaveBeenLastCalledWith(expect.objectContaining({ features: expect.arrayContaining(['Picture requirement: A purple excavator']) }), 'color', expect.any(AbortSignal));
+    expect(picturesProvider.generate).toHaveBeenLastCalledWith(expect.objectContaining({ features: expect.arrayContaining(['Picture requirement: A purple excavator']) }), expect.any(AbortSignal));
   });
-  it('keeps line art separate from color reuse and bypasses shared cache for regeneration', async () => {
-    const board = draft(['excavator']); board.picturePolicy = { ...defaultPicturePolicy, mode: 'generated', style: 'line' };
+  it('bypasses shared color artwork for an explicit regeneration', async () => {
+    const board = draft(['excavator']); board.picturePolicy = { ...defaultPicturePolicy, mode: 'generated' };
     const { preparation, provider, picturesProvider } = await setup(board);
     const first = await preparation.propose(request('Make an excavator card')); await finished(preparation, first.preparation!.id);
-    expect(picturesProvider.generate).toHaveBeenLastCalledWith(expect.anything(), 'line', expect.any(AbortSignal));
+    expect(picturesProvider.generate).toHaveBeenCalledOnce();
     const next = structuredClone(board); next.tiles[0].replacePicture = true; provider.prepare.mockResolvedValue(next);
     const second = await preparation.propose(request('Draw another excavator')); await finished(preparation, second.preparation!.id);
     expect(picturesProvider.generate).toHaveBeenCalledTimes(2);
-    next.tiles[0].replacePicture = false; next.picturePolicy!.style = 'color';
-    const third = await preparation.propose(request('Make a color excavator')); await finished(preparation, third.preparation!.id);
-    expect(picturesProvider.generate).toHaveBeenLastCalledWith(expect.anything(), 'color', expect.any(AbortSignal));
   });
   it('recovers interrupted batches without paid replay and repairs corrupt bundled assets', async () => {
     const { preparation, batches, pictures, provider, picturesProvider, content, root } = await setup(draft(['cow']));
@@ -218,19 +211,6 @@ describe('fast preparation', () => {
     const second = await preparation.propose(request('Make a cow card'));
     expect(second.preparation!.tiles[0].state).toBe('ready'); expect(await pictures.read(picture.assetId)).not.toBeNull();
     expect(picturesProvider.generate).not.toHaveBeenCalled();
-  });
-  it('negotiates without changing legacy health or legacy proposal responses', async () => {
-    const { preparation, provider, pictures } = await setup();
-    const app = await createServer({ preparation, provider, pictures });
-    try {
-      expect((await app.inject('/api/health')).json()).toMatchObject({ preparation: { version: 1 }, pictures: { version: 1 } });
-      const input = request();
-      const fast = (await app.inject({ method: 'POST', url: '/api/boards/propose', headers: { 'x-little-say': '1' }, payload: input })).json();
-      expect(fast.preparation.state).toBe('complete');
-      const { preparationId: _id, ...legacy } = input;
-      expect((await app.inject({ method: 'POST', url: '/api/boards/propose', headers: { 'x-little-say': '1' }, payload: legacy })).json().preparation).toBeUndefined();
-      expect(provider.propose).toHaveBeenCalledOnce();
-    } finally { await app.close(); }
   });
 });
 

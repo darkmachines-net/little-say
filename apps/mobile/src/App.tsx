@@ -5,7 +5,7 @@ import { ActivityIndicator, AppState, Platform, Text, View } from 'react-native'
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as Crypto from 'expo-crypto';
-import { mergeBoardSuggestion, draftBoardSchema, speechSource, boardPlayTiles, boardWithProfileLanguages, languageName, profileLanguages, reviseBoard, type Board, type BoardSuggestion, type CreationDraft, type Settings, type Tile } from '@little-say/core';
+import { mergeBoardSuggestion, draftBoardSchema, boardPlayTiles, boardWithProfileLanguages, languageName, profileLanguages, reviseBoard, type Board, type BoardSuggestion, type CreationDraft, type Settings, type Tile } from '@little-say/core';
 import { useLibrary } from './data/useLibrary';
 import { getVoices, matchingVoice, speechQueue, type Voice } from './services/speech';
 import { useSpeechLibrary } from './services/useSpeechLibrary';
@@ -43,7 +43,7 @@ function Application() {
     if (!store.library || !draftRoute.route || draftRoute.route.boardId || workingDraftRef.current) return;
     if (store.library.creationDraft) { updateDraft(store.library.creationDraft); return; }
     const now = new Date().toISOString();
-    const board: Board = { id: Crypto.randomUUID(), title: 'New board', revision: 0, createdAt: now, updatedAt: now, tiles: [], playLanguages: profileLanguages(store.library.settings), picturePolicy: store.library.settings.pictureDefaults ?? defaultPicturePolicy };
+    const board: Board = { id: Crypto.randomUUID(), title: 'New board', revision: 0, createdAt: now, updatedAt: now, tiles: [], playLanguages: profileLanguages(store.library.settings), picturePolicy: defaultPicturePolicy };
     updateDraft({ board, prompt: '', suggestion: null });
   }, [draftRoute.route, store.library]);
   const [voices, setVoices] = useState<Voice[]>([]);
@@ -82,10 +82,9 @@ function Application() {
   const audio = useSpeechLibrary(account.ready && !requiresAccount ? store.library : null);
   const showAiActivity = Boolean(store.library && account.ready && !requiresAccount && !account.restoring &&
     !accountRoute.route && !settingsRoute.route && !store.library.settings.activeBoardId);
-  const aiActivity = useAiActivity(store.library?.settings.backendUrl ?? '', account.session?.account.id, showAiActivity);
+  const aiActivity = useAiActivity(account.session?.account.id, showAiActivity);
   const openAccount = accountRoute.open;
-  const previewSettings = store.library?.settings;
-  const previewQueue = useMemo(() => speechQueue(voices, previewSettings?.voices ?? {}, () => {}, () => setError('This audio could not play. Check your device’s volume and voice settings.'), audio.asset, tag => previewSettings ? speechSource(previewSettings, tag) : 'ai'), [voices, previewSettings, audio]);
+  const previewQueue = useMemo(() => speechQueue(voices, () => {}, () => setError('This audio could not play. Check your device’s volume and voice settings.'), audio.asset), [voices, audio]);
   useEffect(() => () => previewQueue.stop(), [previewQueue]);
   const consent = () => store.change(current => ({ ...current, settings: { ...current.settings, aiConsent: true } }));
   useEffect(() => {
@@ -131,7 +130,7 @@ function Application() {
     const latest = current.boards.find(candidate => candidate.id === board.id);
     if (!latest || playRequest.current) return;
     previewQueue.stop();
-    if (boardPlayTiles(latest, current.settings).some(tile => (speechSource(current.settings, tile.language) === 'device' || !audio.asset(tile)) && !matchingVoice(tile, voices, current.settings.voices))) setSoundCheck(latest);
+    if (boardPlayTiles(latest, current.settings).some(tile => !audio.asset(tile) && !matchingVoice(tile, voices))) setSoundCheck(latest);
     else void play(latest).catch(() => setError('The play session could not be saved. Your edits are still here. Retry saving, then try again.'));
   };
   const preview = (tile: Tile) => { previewQueue.stop(); previewQueue.enqueue(tile); };
@@ -228,7 +227,7 @@ function Application() {
       }).catch(() => {});
     }} />}
 
-    {soundCheck && <Sheet title="A quick sound check" onClose={() => setSoundCheck(null)}><Notice>Some tiles have neither saved audio nor a matching device voice for {Array.from(new Set(boardPlayTiles(soundCheck, library.settings).filter(t => (speechSource(library.settings, t.language) === 'device' || !audio.asset(t)) && !matchingVoice(t, voices, library.settings.voices)).map(t => languageName(t.language)))).join(', ')}. Playback may be silent or use an unsuitable voice.</Notice><Text style={styles.body}>Generate audio in the tile editor or install the missing voices in your device’s speech settings. On iPad, also check the volume and silent mode.</Text><Button onPress={() => setSoundCheck(null)}>Go back</Button><Button kind="ghost" onPress={() => void play(soundCheck).catch(() => setError('The session could not be saved.'))}>Continue to board</Button></Sheet>}
+    {soundCheck && <Sheet title="A quick sound check" onClose={() => setSoundCheck(null)}><Notice>Some tiles have neither saved audio nor a matching device voice for {Array.from(new Set(boardPlayTiles(soundCheck, library.settings).filter(t => !audio.asset(t) && !matchingVoice(t, voices)).map(t => languageName(t.language)))).join(', ')}. Playback may be silent or use an unsuitable voice.</Notice><Text style={styles.body}>Generate audio in the tile editor or install the missing voices in your device’s speech settings. On iPad, also check the volume and silent mode.</Text><Button onPress={() => setSoundCheck(null)}>Go back</Button><Button kind="ghost" onPress={() => void play(soundCheck).catch(() => setError('The session could not be saved.'))}>Continue to board</Button></Sheet>}
   </View>{accountScreen}</>;
 }
 /**

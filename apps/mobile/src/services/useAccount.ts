@@ -56,7 +56,7 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
     void loadAccountSession().then(value => {
       if (!mounted.current) return;
       setSession(value);
-      if (value && value.server !== backendUrl(current.current.store.current.current?.settings.backendUrl ?? '')) {
+      if (value && value.server !== backendUrl()) {
         setNeedsLogin(true); setMessage('Little Say’s server changed. Sign in again to resume automatic backup. Your local boards are safe.');
       }
     }).catch(() => { if (mounted.current) setError('Saved sign-in could not be opened. Please sign in again.'); }).finally(() => { if (mounted.current) setReady(true); });
@@ -69,7 +69,7 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
     const initialRestore = Boolean(account && local && !local.boards.length && (local.sync?.accountId !== account.account.id || local.sync.server !== account.server));
     if (!account || current.current.needsLogin || account.account.deletionPending || !account.account.emailVerified || running.current || (!allowed && !initialRestore) || !local || !current.current.online) return;
     if (Platform.OS === 'web' ? document.hidden : AppState.currentState !== 'active') return;
-    if (backendUrl(local.settings.backendUrl) !== account.server) { setNeedsLogin(true); setMessage('This account belongs to a different server. Sign in again. Your local boards are safe.'); return; }
+    if (backendUrl() !== account.server) { setNeedsLogin(true); setMessage('This account belongs to a different server. Sign in again. Your local boards are safe.'); return; }
     const pending = local.sync?.accountId !== account.account.id || local.sync.server !== account.server || JSON.stringify(local.boards) !== JSON.stringify(local.sync.snapshot.boards);
     // Only acknowledged, unchanged content is throttled. New sessions, edits and failures still
     // sync promptly; returning from an editor or foregrounding alone does not force a fresh pull.
@@ -175,22 +175,22 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
   };
   const prepare = async () => {
     // Provider choices can be retried after a connection failure without losing the login form.
-    const server = backendUrl(store.current.current!.settings.backendUrl);
+    const server = backendUrl();
     setError(''); setConfig(null);
     try {
       const context = await accountContext(server);
-      if (mounted.current && backendUrl(store.current.current!.settings.backendUrl) === server) setConfig(context.config);
+      if (mounted.current && backendUrl() === server) setConfig(context.config);
     } catch (e) {
-      if (mounted.current && backendUrl(store.current.current!.settings.backendUrl) === server) setError(accountError(e));
+      if (mounted.current && backendUrl() === server) setError(accountError(e));
       throw e;
     }
   };
   const authenticate = async (mode: 'register' | 'login', email: string, password: string, provider: Provider = 'password') => run(async () => {
-    const server = backendUrl(store.current.current!.settings.backendUrl);
+    const server = backendUrl();
     await remember(await authenticateAccount(server, mode, email, password, provider));
   });
   const resetPassword = async (email: string) => run(async () => {
-    await resetAccountPassword(backendUrl(store.current.current!.settings.backendUrl), email);
+    await resetAccountPassword(backendUrl(), email);
     setMessage('If this email has a password account, a reset email has been sent.');
   });
   const verifyEmail = async (password: string, resend: boolean, provider: Provider = 'password') => run(async () => {

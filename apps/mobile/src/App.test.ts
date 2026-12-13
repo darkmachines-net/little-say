@@ -52,19 +52,19 @@ it.each(['android', 'ios', 'web'])('blocks former guests on %s even with an acti
   await render();
   expect(nodes('AccountScreen')).toHaveLength(1); expect(nodes('PlayBoard')).toHaveLength(0);
   expect(state.audio).toHaveBeenLastCalledWith(null);
-  expect(state.activity).toHaveBeenLastCalledWith(expect.any(String), undefined, false);
+  expect(state.activity).toHaveBeenLastCalledWith(undefined, false);
   expect(nodes('AccountScreen')[0].props.onClose).toBeUndefined();
   expect(nodes('AccountScreen')).toHaveLength(1); expect(state.commit).not.toHaveBeenCalled();
   state.account.session = { account: { id: 'family' } }; await render();
   expect(nodes('PlayBoard')).toHaveLength(1);
-  expect(state.activity).toHaveBeenLastCalledWith(expect.any(String), 'family', false);
+  expect(state.activity).toHaveBeenLastCalledWith('family', false);
 });
 
 it('keeps a persisted sign-in usable offline and returns to welcome after sign-out or expiry', async () => {
   const boards = structuredClone(state.library.boards);
   state.account.session = { account: { id: 'family' } }; await render();
   expect(nodes('Dashboard')).toHaveLength(1); expect(nodes('AccountScreen')).toHaveLength(0);
-  expect(state.activity).toHaveBeenLastCalledWith(expect.any(String), 'family', true);
+  expect(state.activity).toHaveBeenLastCalledWith('family', true);
   state.account.needsLogin = true; await render();
   expect(nodes('AccountScreen')).toHaveLength(1); expect(nodes('Dashboard')).toHaveLength(0);
   state.account.needsLogin = false; state.account.session = null; await render();
@@ -233,7 +233,7 @@ it('stays on Home and enables board creation after an empty restore', async () =
   const home = nodes('Dashboard')[0].props;
   expect(home.sync.restoring).toBe(false);
   expect(home.library.boards).toEqual([]);
-  expect(state.activity).toHaveBeenLastCalledWith(expect.any(String), 'family', true);
+  expect(state.activity).toHaveBeenLastCalledWith('family', true);
   await act(async () => home.onCompose());
   await render();
   expect(editor().board.tiles).toEqual([]);

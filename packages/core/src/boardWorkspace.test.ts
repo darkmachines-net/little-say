@@ -1,4 +1,4 @@
-/** @file Verifies concurrent manual/AI edits, play-language subsets, scoped changes, ordering, and local-only empty drafts. */
+/** @file Verifies manual and AI edit conflicts, source choices, play languages, ordering and local empty drafts. */
 
 import { describe, expect, it } from 'vitest';
 import { starterLibrary } from '../../../tests/fixtures/library';
@@ -79,7 +79,7 @@ describe('shared board workspace', () => {
     const locked = mergeBoardSuggestion(base, proposed, current);
     expect(locked.conflicts).toContain('Cow: picture settings'); expect(locked.board.tiles[0].illustration).toEqual(base.tiles[0].illustration);
     expect(mergeBoardSuggestion(base, proposed, current, 'suggested').board.tiles[0].illustration).toEqual(proposed.tiles[0].illustration);
-    current.tiles[0].pictureOptions = undefined; current.picturePolicy = { mode: 'emoji', style: 'color', consistent: false };
+    current.tiles[0].pictureOptions = undefined; current.picturePolicy = { mode: 'emoji' };
     expect(mergeBoardSuggestion(base, proposed, current).conflicts).toContain('Cow: picture settings');
   });
   it('round-trips empty local drafts without allowing empty playable or synced boards', () => {

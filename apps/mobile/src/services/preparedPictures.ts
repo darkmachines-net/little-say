@@ -1,37 +1,51 @@
-/** @file Publishes word previews immediately, fills verified pictures independently, and reports progress for one cancellable batch. */
+/** @file Publishes verified picture batches and downloads cached speech independently for AI board previews. */
 
-import { pictureBatchSchema, applyProposal, speechKey, speechSource, type Board, type BoardProposal, type Settings } from '@little-say/core';
+import { pictureBatchSchema, applyProposal, speechKey, type Board, type BoardProposal } from '@little-say/core';
 import { apiFetch, backendUrl } from './api';
 import { savePictureAsset, saveSpeechAsset } from '../data/storage';
-import { type PictureTileState, type PictureWorkOptions } from './pictures';
+import { type PictureTileState } from './pictures';
+
+interface PreviewOptions {
+  signal?: AbortSignal;
+  /** Refresh the independent audio library after cache-only speech downloads complete. */
+  speechReady?: () => void | Promise<void>;
+  /** Report parent-facing progress without publishing draft changes to the saved board. */
+  progress?: (message: string) => void;
+  /** Publish detached previews, including words before downloads; every included asset must be locally verified. */
+  preview?: (board: Board) => void;
+  /** Report individual card work without treating queued jobs as active generation. */
+  tileProgress?: (tileId: string, state: PictureTileState) => void;
+}
 
 /**
  * Publish words with safe fallback/retained images immediately; download pictures concurrently and
  * publish each verified local asset without waiting for other downloads. Ready counts reflect local
- * availability, not server completion; available fires for the initial saveable word preview.
+ * availability. The first preview includes the current board’s images while replacements load.
  * Follow one active batch; immediate results need no polling. Cancellation freezes the last published
  * draft and stops server work, preventing late picture mutation after save. Unsuitable results remain
  * explicit fallbacks. Cached speech downloads independently and never delay picture readiness.
  */
-export async function prepareServerPictures(source: Board | undefined, envelope: BoardProposal, settings: Settings, options: PictureWorkOptions, previous?: BoardProposal | null): Promise<{ proposal: BoardProposal; issues: string[] }> {
+export async function prepareServerPictures(source: Board | undefined, envelope: BoardProposal, options: PreviewOptions): Promise<{ proposal: BoardProposal; issues: string[] }> {
   let batch = pictureBatchSchema.parse(envelope.preparation);
   const id = batch.id;
   let index = 0;
   const board = applyProposal(source ?? null, { ...envelope, pictures: undefined }, () => `draft-${index++}`);
-  const signature = (tile: BoardProposal['proposal']['tiles'][number]) => JSON.stringify([tile.existingId, tile.pictureConcept, tile.emoji, tile.pictureOptions]);
   board.tiles = board.tiles.map((tile, index) => {
     const proposed = envelope.proposal.tiles[index];
     const mode = proposed.pictureOptions?.mode ?? envelope.proposal.picturePolicy?.mode ?? 'auto';
     if (mode === 'emoji') return tile;
     const original = source?.tiles.find(value => value.id === proposed.existingId);
     if (original && proposed.replacePicture) return { ...tile, illustration: original.illustration, pictureConcept: original.pictureConcept };
-    const oldIndex = !proposed.replacePicture && JSON.stringify(previous?.proposal.picturePolicy) === JSON.stringify(envelope.proposal.picturePolicy) ? previous?.proposal.tiles.findIndex(value => signature(value) === signature(proposed)) : -1;
-    const retained = previous?.pictures?.find(value => value.index === oldIndex);
-    return retained ? { ...tile, illustration: retained.illustration, pictureConcept: retained.concept } : tile;
+    return tile;
   });
   const downloaded = new Set<string>();
   const failed = new Set<number>();
-  const cancel = () => { void apiFetch(settings.backendUrl, `/api/pictures/batches/${id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {}); };
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    void apiFetch(`/api/pictures/batches/${id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+  };
   options.signal?.addEventListener('abort', cancel, { once: true });
   const check = () => { if (options.signal?.aborted) throw new Error('Picture work stopped.'); };
   const publish = () => { check(); options.preview?.({ ...board, tiles: [...board.tiles] }); };
@@ -63,13 +77,12 @@ export async function prepareServerPictures(source: Board | undefined, envelope:
     await Promise.all(batch.tiles.map(async state => {
       const proposed = envelope.proposal.tiles[state.index];
       const mode = proposed.pictureOptions?.mode ?? envelope.proposal.picturePolicy?.mode ?? 'auto';
-      const style = proposed.pictureOptions?.style ?? envelope.proposal.picturePolicy?.style ?? 'color';
       const picture = state.result;
       const key = `${state.index}:${picture && picture.kind !== 'unresolved' ? picture.assetId : ''}`;
       if (picture && picture.kind !== 'unresolved' && !downloaded.has(key) && !failed.has(state.index)) {
         try {
-          if ((proposed.existingId && !proposed.replacePicture) || mode === 'emoji' || picture.style !== style || (mode === 'library' && picture.kind === 'generated') || (mode === 'generated' && picture.kind !== 'generated')) throw new Error('Picture source mismatch.');
-          await savePictureAsset(picture.assetId, `${backendUrl(settings.backendUrl)}/api/pictures/assets/${picture.assetId}.png`, options.signal);
+          if ((proposed.existingId && !proposed.replacePicture) || mode === 'emoji' || (mode === 'library' && picture.kind === 'generated') || (mode === 'generated' && picture.kind !== 'generated')) throw new Error('Picture source mismatch.');
+          await savePictureAsset(picture.assetId, `${backendUrl()}/api/pictures/assets/${picture.assetId}.png`, options.signal);
           check();
           board.tiles = board.tiles.map((value, i) => i === state.index ? { ...value, illustration: picture, pictureConcept: proposed.pictureConcept } : value);
           downloaded.add(key);
@@ -86,16 +99,16 @@ export async function prepareServerPictures(source: Board | undefined, envelope:
     options.signal?.addEventListener('abort', stop, { once: true }); if (options.signal?.aborted) stop();
   });
   try {
-    check(); validate(); syncStates(); publish(); options.available?.(); check();
+    check(); validate(); syncStates(); publish(); check();
     // Cached speech is useful immediately but never holds up picture readiness or a save.
-    void Promise.allSettled((envelope.speech ?? []).filter(clip => speechSource(settings, clip.language) === 'ai').map(async clip => {
+    void Promise.allSettled((envelope.speech ?? []).map(async clip => {
       if (options.signal?.aborted) return;
-      await saveSpeechAsset(speechKey(clip), clip.id, `${backendUrl(settings.backendUrl)}/api/speech/${clip.id}.wav`);
+      await saveSpeechAsset(speechKey(clip), clip.id, `${backendUrl()}/api/speech/${clip.id}.wav`);
     })).then(() => options.speechReady?.()).catch(() => {});
     await merge();
     while (batch.state === 'working') {
       await pause();
-      const next = pictureBatchSchema.parse(await apiFetch(settings.backendUrl, `/api/pictures/batches/${id}`, {}, options.signal));
+      const next = pictureBatchSchema.parse(await apiFetch(`/api/pictures/batches/${id}`, { signal: options.signal }));
       if (next.id !== id) throw new Error('Picture batch belongs to another draft.');
       batch = next; await merge();
     }

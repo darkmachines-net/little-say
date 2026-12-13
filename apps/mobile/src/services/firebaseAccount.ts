@@ -1,4 +1,4 @@
-/** @file Exchanges email and provider credentials for origin-bound sessions and starter snapshots, including CSRF protection for browser mutations. */
+/** @file Manages Firebase authentication and exchanges tokens only with the selected account service. */
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { initializeApp } from 'firebase/app';
@@ -18,7 +18,7 @@ export async function accountContext(server: string, savedConfig?: AuthConfig): 
   let context = contexts.get(server);
   if (!context) {
     context = (async () => {
-      const config = savedConfig ?? authConfigSchema.parse(await apiFetch(server, '/api/account/config', {}, undefined, true));
+      const config = savedConfig ?? authConfigSchema.parse(await apiFetch('/api/account/config', { server }));
       const name = 'little-say-' + await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, server);
       const auth = initializeAuth(initializeApp(config, name), authDependencies());
       if (config.emulatorUrl) connectAuthEmulator(auth, config.emulatorUrl, { disableWarnings: true });
@@ -48,9 +48,9 @@ async function rawSignIn(context: Context, provider: Provider, email: string, pa
 }
 
 async function exchange(server: string, context: Context, user: User): Promise<AccountSession & { starterSnapshot?: SyncSnapshot }> {
-  const result = sessionSchema.parse(await apiFetch(server, '/api/account/session', { credentials: 'include', method: 'POST',
+  const result = sessionSchema.parse(await apiFetch('/api/account/session', { server, credentials: 'include', method: 'POST',
     headers: { 'Content-Type': 'application/json', ...await csrfHeaders(server) },
-    body: JSON.stringify({ idToken: await getIdToken(user, true), native: Platform.OS !== 'web' }) }, undefined, true));
+    body: JSON.stringify({ idToken: await getIdToken(user, true), native: Platform.OS !== 'web' }) }));
   const session = { ...result, server, firebaseUid: user.uid, authConfig: context.config };
   if (Platform.OS === 'web') await signOut(context.auth);
   return session;
