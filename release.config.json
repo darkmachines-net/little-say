@@ -12,7 +12,7 @@
   "mobile": {
     "directory": "apps/mobile", "versionFloor": "0.1.4",
     "inputs": [
-      "apps/mobile", "packages", "native-release.json", "package-lock.json", "prompts/shared", "package.json",
+      "apps/mobile", "packages", "native-release.json", "package-lock.json", "package.json",
       "tsconfig.base.json"
     ],
     "builder": "eas", "projectId": "a0336055-a9d6-46b1-8eb4-120944304685", "owner": "dark-machines",

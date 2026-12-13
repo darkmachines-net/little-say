@@ -1,4 +1,4 @@
-/** @file Defines shared parent-facing actions, fields, notices, and sheets with gesture-safe dismissal. */
+/** @file Defines parent-facing controls and scrollable sheets that dismiss safely on backdrop taps. */
 
 import { useRef, type ReactNode } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps, useWindowDimensions } from 'react-native';
@@ -9,12 +9,12 @@ import { type LucideIcon } from 'lucide-react-native';
 import { theme, styles } from './theme';
 
 /**
- * Render a touch-sized action with optional icon and busy feedback; busy or disabled actions cannot be
+ * Render a labeled action with optional icon and busy feedback; busy or disabled actions cannot be
  * pressed. Outline actions use a white surface and neutral border for secondary welcome choices.
  */
-export function Button({ children, onPress, icon: Icon, kind = 'primary', disabled = false, busy = false, compact = false, accessibilityLabel, testID }: { children?: ReactNode; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; compact?: boolean; accessibilityLabel?: string; testID?: string }) {
+export function Button({ children, onPress, icon: Icon, kind = 'primary', disabled = false, busy = false, compact = false, accessibilityLabel }: { children?: ReactNode; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; compact?: boolean; accessibilityLabel?: string }) {
   const color = kind === 'primary' ? 'white' : kind === 'danger' ? theme.red : kind === 'outline' ? theme.ink : theme.accent;
-  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? (typeof children === 'string' ? children : undefined)} accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => [{ minHeight: 50, paddingHorizontal: compact ? 12 : 20, paddingVertical: 11, borderRadius: 15, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, backgroundColor: kind === 'primary' ? theme.accent : kind === 'secondary' ? theme.accentSoft : kind === 'outline' ? theme.surface : kind === 'danger' ? '#FAEBE8' : 'transparent', borderWidth: kind === 'secondary' || kind === 'outline' ? 1 : 0, borderColor: kind === 'outline' ? theme.line : theme.accentSoft, opacity: disabled || busy ? 0.5 : pressed ? 0.75 : 1 }, compact && { minWidth: 44 }]}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? (typeof children === 'string' ? children : undefined)} accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => [{ minHeight: 50, paddingHorizontal: compact ? 12 : 20, paddingVertical: 11, borderRadius: 15, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, backgroundColor: kind === 'primary' ? theme.accent : kind === 'secondary' ? theme.accentSoft : kind === 'outline' ? theme.surface : kind === 'danger' ? '#FAEBE8' : 'transparent', borderWidth: kind === 'secondary' || kind === 'outline' ? 1 : 0, borderColor: kind === 'outline' ? theme.line : theme.accentSoft, opacity: disabled || busy ? 0.5 : pressed ? 0.75 : 1 }, compact && { minWidth: 44 }]}>
     {busy ? <ActivityIndicator size="small" color={color} /> : Icon ? <Icon size={18} color={color} strokeWidth={1.8} /> : null}
     {children ? <Text style={{ fontSize: 15, color, fontWeight: '700' }}>{children}</Text> : null}
   </Pressable>;
@@ -42,19 +42,18 @@ function ModalBackdrop({ onClose }: { onClose: () => void }) {
 /**
  * Present a responsive, scrollable modal with an optional fixed footer. Outside taps use the same
  * cancellation path as the close button and system back action, without confirming or saving.
- * Visibility can hide a parent sheet during full-screen navigation without resetting caller state.
  * Each native modal measures its own system-bar/cutout insets; only the body scrolls inside the
  * remaining safe space, keeping the header and footer reachable after rotation or window resizing.
  */
-export function Sheet({ title, subtitle, onClose, children, footer, wide = false, visible = true }: { title: string; subtitle?: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; visible?: boolean }) {
+export function Sheet({ title, onClose, children, footer, wide = false }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const { width } = useWindowDimensions();
-  return <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-    <SafeAreaProvider style={{ display: visible ? 'flex' : 'none', backgroundColor: theme.scrim }}>
+  return <Modal transparent animationType="fade" visible onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <SafeAreaProvider style={{ backgroundColor: theme.scrim }}>
       <ModalBackdrop onClose={onClose} />
       <SafeAreaView pointerEvents="box-none" style={{ flex: 1 }}>
         <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: width < 600 ? 12 : 30 }}>
           <View accessibilityViewIsModal style={{ backgroundColor: theme.background, borderRadius: 24, width: '100%', maxWidth: wide ? 860 : 580, maxHeight: '100%', flexShrink: 1, overflow: 'hidden', borderWidth: 1, borderColor: theme.line }}>
-            <View style={{ padding: 24, paddingBottom: 16, flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}><View style={{ flex: 1, gap: 6 }}><Text accessibilityRole="header" style={styles.title}>{title}</Text>{Boolean(subtitle) && <Text style={styles.body}>{subtitle}</Text>}</View><Button icon={X} kind="ghost" compact onPress={onClose} accessibilityLabel={`Close ${title}`} /></View>
+            <View style={{ padding: 24, paddingBottom: 16, flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}><Text accessibilityRole="header" style={[styles.title, { flex: 1 }]}>{title}</Text><Button icon={X} kind="ghost" compact onPress={onClose} accessibilityLabel={`Close ${title}`} /></View>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24, gap: 20 }}>{children}</ScrollView>
             {footer && <View style={{ padding: 20, borderTopWidth: 1, borderColor: theme.line, backgroundColor: 'white', gap: 10 }}>{footer}</View>}
           </View>

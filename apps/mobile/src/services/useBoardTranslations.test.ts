@@ -1,4 +1,4 @@
-/** @file Verifies deferred translation saves, request deduplication, cancellation, navigation lifetime, and stale-edit protection. */
+/** @file Verifies translation requests, revision guards and cancellation when board languages change. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -43,7 +43,7 @@ it('waits for selection saves, coalesces repeated closes, preserves fixed cards/
   harness.store.current.current!.settings.aiConsent = false;
   let release!: () => void;
   harness.store.flush.mockReturnValue(new Promise<void>(resolve => { release = resolve; }));
-  vi.mocked(prepareTranslations).mockImplementation(async (_url, request) => {
+  vi.mocked(prepareTranslations).mockImplementation(async (request) => {
     expect(harness.store.current.current!.settings.aiConsent).toBe(true);
     expect(request.tiles).toHaveLength(1);
     expect(request.tiles[0].targets).toEqual(['es-ES']);
@@ -68,7 +68,7 @@ it.each(['source edit', 'user languages', 'deletion'])('refuses a late result af
   vi.mocked(prepareTranslations).mockReturnValue(new Promise(resolve => { release = resolve; }));
   let pending!: Promise<void>;
   await act(async () => { pending = harness.controller.prepare(harness.board.id); });
-  const request = vi.mocked(prepareTranslations).mock.calls[0][1];
+  const request = vi.mocked(prepareTranslations).mock.calls[0][0];
   const current = harness.store.current.current!;
   if (reason === 'source edit') current.boards[0] = { ...current.boards[0], revision: 1, tiles: current.boards[0].tiles.map(tile => ({ ...tile, speech: 'Newer words' })) };
   else if (reason === 'user languages') current.settings.languageProfile = { languages: ['en-US'], defaultLanguage: 'en-US' };
@@ -86,15 +86,15 @@ it('ignores cancelled results, exposes failures, and retries against the latest 
   vi.mocked(prepareTranslations).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
   let pending!: Promise<void>;
   await act(async () => { pending = harness.controller.prepare(harness.board.id); });
-  const request = vi.mocked(prepareTranslations).mock.calls[0][1];
+  const request = vi.mocked(prepareTranslations).mock.calls[0][0];
   await act(async () => harness.controller.cancel(harness.board.id));
-  expect(vi.mocked(prepareTranslations).mock.calls[0][2]?.aborted).toBe(true);
+  expect(vi.mocked(prepareTranslations).mock.calls[0][1]?.aborted).toBe(true);
   await act(async () => { release(response(request)); await pending; });
   expect(harness.store.current.current!.boards[0]).toEqual(harness.board);
   vi.mocked(prepareTranslations).mockRejectedValueOnce(new Error('Offline'));
   await act(async () => { await harness.controller.prepare(harness.board.id); });
   expect(harness.controller.status[harness.board.id]).toEqual({ busy: false, error: 'Offline' });
-  vi.mocked(prepareTranslations).mockImplementation(async (_url, request) => response(request));
+  vi.mocked(prepareTranslations).mockImplementation(async (request) => response(request));
   await act(async () => { await harness.controller.prepare(harness.board.id); });
   expect(harness.controller.status[harness.board.id]).toEqual({ busy: false });
   expect(harness.store.current.current!.boards[0].tiles[0].translations).toHaveLength(2);
@@ -114,9 +114,9 @@ it('aborts requests on app unmount and never applies their late results', async 
   vi.mocked(prepareTranslations).mockReturnValue(new Promise(resolve => { release = resolve; }));
   let pending!: Promise<void>;
   await act(async () => { pending = harness.controller.prepare(harness.board.id); });
-  const request = vi.mocked(prepareTranslations).mock.calls[0][1];
+  const request = vi.mocked(prepareTranslations).mock.calls[0][0];
   await act(async () => { screen!.unmount(); screen = undefined; });
   release(response(request)); await pending;
-  expect(vi.mocked(prepareTranslations).mock.calls[0][2]?.aborted).toBe(true);
+  expect(vi.mocked(prepareTranslations).mock.calls[0][1]?.aborted).toBe(true);
   expect(harness.store.change).not.toHaveBeenCalled();
 });

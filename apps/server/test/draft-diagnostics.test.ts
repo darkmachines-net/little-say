@@ -1,4 +1,4 @@
-/** @file Exercises the real OpenAI transport/parser boundary, safe failure telemetry, cancellation, and the absence of paid retries. */
+/** @file Checks combined drafting diagnostics, usage accounting, provider cancellation and single-attempt requests. */
 
 import { afterEach, expect, it, vi } from 'vitest';
 import OpenAI from 'openai';
@@ -8,7 +8,7 @@ import { draftFailure, draftRequestId, type DraftMetric } from '../src/draft-dia
 
 afterEach(() => vi.unstubAllGlobals());
 const request = { prompt: 'Private name must never enter diagnostics', board: null, preparationId: randomUUID() };
-const draft = { title: 'Food', explanation: 'Your cards.', needsClarification: false, playLanguages: ['en-US'], picturePolicy: { mode: 'auto', style: 'color', consistent: false }, tiles: [{ existingId: null, label: 'Apple', speech: 'Apple', language: 'en-US', languageMode: 'fixed', translations: [], emoji: '🍎', color: 'sage', pictureInstruction: '', pictureMode: null, pictureStyle: null, replacePicture: false, pictureConcept: { description: 'apple', features: [], searchTerms: ['apple'], emojiAccurate: true } }] };
+const draft = { title: 'Food', explanation: 'Your cards.', needsClarification: false, playLanguages: ['en-US'], picturePolicy: { mode: 'auto' }, tiles: [{ existingId: null, label: 'Apple', speech: 'Apple', language: 'en-US', languageMode: 'fixed', translations: [], emoji: '🍎', color: 'sage', pictureInstruction: '', pictureMode: null, replacePicture: false, pictureConcept: { description: 'apple', features: [], searchTerms: ['apple'], emojiAccurate: true } }] };
 function response(text = JSON.stringify(draft), status = 'completed', refusal = false) {
   return { id: 'resp_fixture', object: 'response', status, output: [{ type: 'message', role: 'assistant', content: [refusal ? { type: 'refusal', refusal: 'Private refusal text' } : { type: 'output_text', text, annotations: [] }] }], usage: { input_tokens: 10, output_tokens: 20 } };
 }
@@ -23,7 +23,7 @@ it.each([
 ])('classifies $name without private content or automatic retry', async ({ status, payload, stage, category }) => {
   const fetch = vi.fn(async () => new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json', 'x-request-id': 'req_fixture' } }));
   vi.stubGlobal('fetch', fetch); const events: DraftMetric[] = [];
-  await expect(openAIProvider({ OPENAI_API_KEY: 'test-key' }, event => events.push(event))!.prepare!(request, [])).rejects.toThrow();
+  await expect(openAIProvider({ OPENAI_API_KEY: 'test-key' }, event => events.push(event))!.prepare(request, [])).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ requestId: request.preparationId, outcome: 'failure', stage, failure: { category } });
@@ -35,7 +35,7 @@ it.each([
 it('preserves the strict draft contract and reports successful usage once', async () => {
   const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json(response())); vi.stubGlobal('fetch', fetch);
   const events: DraftMetric[] = [];
-  const result = await openAIProvider({ OPENAI_API_KEY: 'test-key' }, event => events.push(event))!.prepare!(request, []);
+  const result = await openAIProvider({ OPENAI_API_KEY: 'test-key' }, event => events.push(event))!.prepare(request, []);
   expect(result.tiles[0]).toMatchObject({ label: 'Apple', pictureConcept: draft.tiles[0].pictureConcept, pictureOptions: { locked: false, instruction: '' } });
   const body = JSON.parse(fetch.mock.calls[0]![1]!.body as string);
   expect(body).toMatchObject({ model: 'gpt-6-luna', reasoning: { effort: 'none' }, store: false, text: { format: { strict: true, name: 'prepared_soundboard' } } });
@@ -54,7 +54,7 @@ it('separates transport timeout, connection, cancellation and storage errors wit
 it('cancels a waiting provider once without retrying or misreporting an outage', async () => {
   const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Private abort', 'AbortError')))));
   vi.stubGlobal('fetch', fetch); const controller = new AbortController(); const events: DraftMetric[] = [];
-  const work = openAIProvider({ OPENAI_API_KEY: 'test-key' }, event => events.push(event))!.prepare!(request, [], controller.signal);
+  const work = openAIProvider({ OPENAI_API_KEY: 'test-key' }, event => events.push(event))!.prepare(request, [], controller.signal);
   const assertion = expect(work).rejects.toThrow();
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1)); controller.abort(); await assertion;
   expect(events[0]).toMatchObject({ stage: 'request', outcome: 'failure', failure: { category: 'cancelled' } });

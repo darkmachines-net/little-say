@@ -1,4 +1,4 @@
-/** @file Verifies welcome actions, offline privacy access, responsive headers, navigation and full-screen play. */
+/** @file Checks responsive headers and actions across account entry, empty Home, Settings and the editor. */
 
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -63,7 +63,7 @@ for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 844 }
       ] });
       Element.prototype.requestFullscreen = async () => {};
     });
-    await openExistingLibrary(page, { voiceSources: { 'en-US': 'device', 'ru-RU': 'device' } });
+    await openExistingLibrary(page);
     await mkdir('artifacts/screenshots/headers', { recursive: true });
     const dashboard = await headerGeometry(page);
     await page.screenshot({ path: `artifacts/screenshots/headers/home-${viewport.width}.png` });
@@ -135,7 +135,7 @@ test('privacy opens offline before sign-in and preserves the email form', async 
   await expect(page.getByTestId('account-welcome')).toBeVisible();
 });
 
-test('welcome anchors account actions below its artwork while forms and setup keep compact route headers', async ({ page }) => {
+test('welcome anchors account actions below its artwork while forms and empty Home keep compact route headers', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/app');
   await expect(page.getByRole('button', { name: 'Continue without an account', exact: true })).toHaveCount(0);
@@ -163,9 +163,10 @@ test('welcome anchors account actions below its artwork while forms and setup ke
   const phone = await headerGeometry(page, 'Sign in', 'Back');
   expect(phone.height).toBeLessThan(desktop.height);
   await openSignedInApp(page);
-  expect(await headerGeometry(page, 'Set up Little Say')).toEqual(phone);
+  await expect(page.getByText('No boards yet', { exact: true })).toBeVisible();
+  expect(await headerGeometry(page)).toEqual(phone);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  expect(await headerGeometry(page, 'Settings', 'Back to setup')).toEqual(phone);
-  await page.getByRole('button', { name: 'Back to setup', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Choose your languages', exact: true })).toBeVisible();
+  expect(await headerGeometry(page, 'Settings', 'Boards')).toEqual(phone);
+  await page.getByRole('button', { name: 'Boards', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'New board', exact: true })).toBeVisible();
 });

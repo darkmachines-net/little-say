@@ -1,4 +1,4 @@
-/** @file Centralizes brand colors, tile palettes, and reusable app layout and typography styles. */
+/** @file Shares brand colors, tile palettes, and layout and typography styles across screens. */
 
 import { StyleSheet } from 'react-native';
 import colors from '../../assets/brand/colors.json';
@@ -22,5 +22,4 @@ export const styles = StyleSheet.create({
   card: { backgroundColor: theme.surface, borderRadius: 22, padding: 20 },
   label: { color: theme.ink, fontSize: 14, fontWeight: '700', marginBottom: 8 },
   field: { borderWidth: 1, borderColor: theme.line, borderRadius: 14, backgroundColor: theme.surface, color: theme.ink, paddingHorizontal: 15, paddingVertical: 13, fontSize: 16, minHeight: 50 },
-  divider: { height: 1, backgroundColor: theme.line, marginVertical: 8 },
 });

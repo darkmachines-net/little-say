@@ -1,4 +1,4 @@
-/** @file Verify tracked prompt inputs, metadata stamping, native compatibility, and beta delivery with the shared release engine. */
+/** @file Checks shared code and server prompt inputs, metadata stamping, native compatibility and beta delivery. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -96,7 +96,7 @@ test('beta native releases submit both platforms while compatible OTA releases s
   assert.ok(ota.operations.every(operation=>!operation.includes('/submit/')));
 });
 
-test('prompt-only edits and root build files reach the intended release components', t => {
+test('shared code, server prompts and root build files reach the intended release components', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'little-inputs-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
@@ -105,7 +105,7 @@ test('prompt-only edits and root build files reach the intended release componen
   const inspect = () => JSON.parse(execFileSync(process.execPath, config.hook.slice(1), { cwd: root, encoding: 'utf8',
     input: JSON.stringify({ action: 'inspect', root: dir, source: 'HEAD', config }) }));
   let before = inspect();
-  for (const file of ['prompts/shared/demo.json', 'prompts/server/demo.json', 'tsconfig.base.json', 'package.json', '.dockerignore']) {
+  for (const file of ['packages/core/src/demo.ts', 'prompts/server/demo.json', 'tsconfig.base.json', 'package.json', '.dockerignore']) {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     fs.writeFileSync(path.join(dir, file), '{}');
     git('add', '-f', file);

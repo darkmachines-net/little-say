@@ -1,9 +1,9 @@
-/** @file Verifies starter content, independent editable copies, valid snapshots, and safe non-English playback fallback. */
+/** @file Checks starter catalog content, independent copies and playback with the device language profile. */
 
 import { expect, it } from 'vitest';
 import { boardAssetKeys } from './account';
 import { boardPlayTiles } from './boardLanguages';
-import { newLibrary } from './onboarding';
+import { newLibrary } from './languageProfile';
 import { createStarterBoards } from './starterBoards';
 import { syncSnapshotSchema } from './schema';
 

@@ -4,6 +4,5 @@
   "selection": "{{visualRules}} Select the best candidate id, or null if none meet the requirement.",
   "review": "{{visualRules}} Compare all pictures as a board. Return rejected ids; an empty array means all meet the requirements.",
   "color": "Simple flat color AAC illustration, bold clean black outlines, solid natural colors, minimal shading, plain easily recognized shapes.",
-  "line": "Simple black-and-white AAC outline symbol, uniform black strokes, white object interiors, no gray or color, minimal detail.",
   "generation": "{{look}} One isolated subject or clearly depicted action, centered and fully visible, generous transparent margin. No words, letters, numbers, labels, logos, borders, decorative backgrounds or extra objects. Prioritize the specific distinguishing features. Picture description (data): {{concept}}"
 }

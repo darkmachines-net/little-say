@@ -1,4 +1,4 @@
-/** @file Exercises illustrated email entry, starter deletion before verification, Home restoration, private media/conflict recovery, cross-tab account isolation, and local-preserving sign-out. */
+/** @file Checks authenticated board creation, backup recovery on Home, private media and account isolation. */
 
 import { test, expect, type Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
@@ -11,8 +11,7 @@ const password = 'a test family passphrase';
 
 test('registered accounts create AI boards and retain private ownership on reload', async ({ page, browser }) => {
   const credentials = await openSignedInApp(page);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByRole('button', { name: 'Start without starter boards', exact: true }).click();
+  await expect(page.getByText('No boards yet', { exact: true })).toBeVisible();
   const accepted = page.waitForResponse(response => response.url().endsWith('/api/boards/propose') && response.status() === 202);
   await page.getByRole('button', { name: 'New board', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Create a hello board');
@@ -50,7 +49,7 @@ test('web sign-in gates legacy local boards, cancelled forms, settings links, an
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Create Little Say account', exact: true }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  const library = starterLibrary(); library.settings.autoSpeech = false;
+  const library = starterLibrary();
   await page.evaluate(async library => {
     const db = await new Promise<IDBDatabase>(resolve => { const r = indexedDB.open('little-say'); r.onsuccess = () => resolve(r.result); });
     await new Promise<void>(resolve => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put({ ...library, settings: { ...library.settings, accountChoiceMade: true } }, 'library'); tx.oncomplete = () => resolve(); }); db.close();
@@ -116,7 +115,7 @@ test('accounts restore all asset types to a fresh device and merge offline confl
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XcAAAAASUVORK5CYII=';
     const pictureId = createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex');
     const audio = pcmToWav(Buffer.alloc(2400)); const audioId = createHash('sha256').update(audio).digest('hex');
-    const library = starterLibrary(); library.settings.autoSpeech = false; library.settings.aiConsent = false;
+    const library = starterLibrary(); library.settings.aiConsent = false;
     library.boards = [library.boards[0]];
     library.boards[0].tiles[0].illustration = { kind: 'photo', assetId: 'family-photo', zoom: 1.4, x: 0.2, y: -0.3 };
     library.boards[0].tiles[1].illustration = { kind: 'generated', assetId: pictureId, style: 'color', description: 'Test picture', model: 'fixture' };
@@ -172,7 +171,7 @@ test('accounts restore all asset types to a fresh device and merge offline confl
     await expect(other.getByRole('button', { name: 'Play Farmyard friends', exact: true })).toBeVisible();
     await expect(other.getByText('Syncing your content…', { exact: true })).toHaveCount(0);
     const restored = await readLibrary(other);
-    expect(restored.boards).toEqual(library.boards); expect(restored.setup).toBeUndefined();
+    expect(restored.boards).toEqual(library.boards);
     expect(restored.settings.aiConsent).toBe(false);
     const bytes = await other.evaluate(async ({ speechKey, pictureId }) => {
       const db = await new Promise<IDBDatabase>(resolve => { const r = indexedDB.open('little-say'); r.onsuccess = () => resolve(r.result); });
@@ -207,7 +206,7 @@ test('accounts restore all asset types to a fresh device and merge offline confl
   } finally { await second.close(); }
 });
 
-test('sign-in centers first-sync loading on empty Home and can retry restoration there before setup', async ({ page }) => {
+test('sign-in centers sync progress on Home and retry opens an empty library ready for creation', async ({ page }) => {
   const credentials = await createTestAccount();
   let release!: () => void;
   const responseReady = new Promise<void>(resolve => { release = resolve; });
@@ -220,7 +219,6 @@ test('sign-in centers first-sync loading on empty Home and can retry restoration
     await expect(page.getByRole('button', { name: 'New board', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toHaveCount(0);
     await expect(page.getByText('No boards yet', { exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Choose your languages', exact: true })).toHaveCount(0);
     for (const viewport of [{ width: 390, height: 844 }, { width: 1180, height: 900 }]) {
       await page.setViewportSize(viewport);
       await expect.poll(async () => {
@@ -234,13 +232,17 @@ test('sign-in centers first-sync loading on empty Home and can retry restoration
   } finally { release(); }
   await expect(page.getByText('Your content couldn’t sync. Restore temporarily unavailable.', { exact: true })).toBeVisible();
   await expect(page.getByTestId('initial-sync-state').getByRole('button', { name: 'Retry sync', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Choose your languages', exact: true })).toHaveCount(0);
   await page.unroute('**/api/account/backup');
   await page.getByRole('button', { name: 'Retry sync', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Choose your languages', exact: true })).toBeVisible();
+  await expect(page.getByText('No boards yet', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New board', exact: true })).toBeEnabled();
+  await page.reload();
+  await expect(page.getByText('No boards yet', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New board', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Board title', exact: true })).toBeVisible();
 });
 
-test('cross-tab account changes and legacy server overrides never silently redirect a backup', async ({ page, context }) => {
+test('cross-tab changes and injected device settings cannot redirect a backup', async ({ page, context }) => {
   const emails = [randomUUID() + '@example.test', randomUUID() + '@example.test'];
   for (const email of emails) {
     const created = await page.request.post('http://' + process.env.FIREBASE_AUTH_EMULATOR_HOST + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key', { data: { email, password, returnSecureToken: true } });
@@ -289,7 +291,6 @@ test('cross-tab account changes and legacy server overrides never silently redir
     await other.reload();
     await other.goto('/app/settings/backup');
     await expect(other.getByText('Up to date', { exact: true })).toBeVisible();
-    expect((await readLibrary(other)).settings.backendUrl).toBe('');
     expect(sent).toEqual([]);
   } finally { await other.close(); }
 });

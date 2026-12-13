@@ -1,4 +1,4 @@
-/** @file Polls owner-only AI activity when a parent screen is visible. */
+/** @file Polls the configured service for account-scoped activity while parent screens are visible. */
 
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
@@ -10,9 +10,9 @@ const activitySchema = z.object({ boards: counts, speech: counts, other: counts 
 export type AiActivity = z.infer<typeof activitySchema>;
 const total = (jobs?: { queued: number; working: number }) => jobs ? jobs.queued + jobs.working : 0;
 
-/** Refresh the current account's counts on visible parent screens and discard results after a scope change. */
-export function useAiActivity(server: string, accountId: string | undefined, visible: boolean) {
-  const scope = visible && accountId ? JSON.stringify([accountId, server]) : null;
+/** Refresh counts on visible parent screens and discard results when the signed-in account changes. */
+export function useAiActivity(accountId: string | undefined, visible: boolean) {
+  const scope = visible && accountId ? accountId : null;
   const [snapshot, setSnapshot] = useState<{ scope: string; activity: AiActivity } | null>(null);
   useEffect(() => {
     if (!scope) return;
@@ -25,7 +25,7 @@ export function useAiActivity(server: string, accountId: string | undefined, vis
       const pending = request = new AbortController();
       let delay = 60_000;
       try {
-        const activity = activitySchema.parse(await apiFetch(server, '/api/ai/activity', {}, pending.signal));
+        const activity = activitySchema.parse(await apiFetch('/api/ai/activity', { signal: pending.signal }));
         if (pending.signal.aborted) return;
         setSnapshot({ scope, activity });
         if (total(activity.boards) + total(activity.speech) + total(activity.other)) delay = 5000;
@@ -46,6 +46,6 @@ export function useAiActivity(server: string, accountId: string | undefined, vis
       else pause();
     });
     return () => { pause(); lifecycle.remove(); };
-  }, [scope, server]);
+  }, [scope]);
   return scope && snapshot?.scope === scope ? snapshot.activity : undefined;
 }

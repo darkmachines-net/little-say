@@ -1,8 +1,4 @@
-/**
- * @file Coordinates child playback, independent touch and speech feedback, board languages, and optional
- * locking for account and public boards with fixed header slots, safe-area feedback, user-language subsets, device speech
- * fallback, caller-labeled exit navigation, and lock-aware Android back navigation.
- */
+/** @file Coordinates locked and unlocked board play, language changes, cached audio with device fallback, and touch feedback. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type ViewInstance } from 'react-native';
@@ -12,7 +8,6 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { StatusBar } from 'expo-status-bar';
 import { boardPlayLanguages } from '@little-say/core/languageProfile';
 import { gridLayout } from '@little-say/core/boardLayout';
-import { speechSource } from '@little-say/core/voicePreferences';
 import { languageName } from '@little-say/core/languages';
 import { selectedBoardLanguage, tileInLanguage } from '@little-say/core/boardLanguages';
 import { type Board, type Settings, type Tile, type TileRect, type SpeechAsset } from '@little-say/core';
@@ -60,7 +55,7 @@ export function PlayBoard({ board, settings, voices, audioAsset, onLanguageChang
   const playLanguages = boardPlayLanguages(board, settings);
   const compactLanguages = width < 700 || playLanguages.length > 3;
   const tiles = useMemo(() => board.tiles.map(tile => tileInLanguage(tile, language, board.translateLabels !== false)), [board.tiles, board.translateLabels, language]);
-  const queue = useMemo(() => speechQueue(voices, settings.voices, (a, p) => { setActive(a); setPending(p); }, () => setError('Sound is unavailable. Check the volume and your device’s speech settings.'), audioAsset, tag => speechSource(settings, tag)), [voices, settings, audioAsset]);
+  const queue = useMemo(() => speechQueue(voices, (a, p) => { setActive(a); setPending(p); }, () => setError('Sound is unavailable. Check the volume and your device’s speech settings.'), audioAsset), [voices, audioAsset]);
   useEffect(() => {
     const appState = AppState.addEventListener('change', state => { if (state !== 'active') { queue.stop(); clearTimeout(flashTimer.current); setFlash(null); setCancelToken(t => t + 1); } });
     return () => { appState.remove(); queue.stop(); clearTimeout(flashTimer.current); };

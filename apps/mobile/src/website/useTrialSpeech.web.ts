@@ -1,4 +1,4 @@
-/** @file Uses the ordinary speech library and endpoints for anonymous cache-only starter playback, with disposable client state. */
+/** @file Loads only public starter speech into a disposable, credential-free playback cache. */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { speechKey, speechResponseSchema } from '@little-say/core/speech';
@@ -27,8 +27,8 @@ export function useTrialSpeech(boards: Board[]) {
   const speech = reference.current;
   useSyncExternalStore(speech.subscribe, speech.snapshot, speech.snapshot);
   useEffect(() => {
-    void speech.prepare(boards.flatMap(board => board.tiles), '');
-    return () => { void speech.prepare([], ''); };
+    void speech.prepare(boards.flatMap(board => board.tiles));
+    return () => { void speech.prepare([]); };
   }, [boards, speech]);
   return speech;
 }
