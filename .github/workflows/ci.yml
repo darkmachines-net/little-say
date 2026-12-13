@@ -1,4 +1,4 @@
-# Checks Terraform provider locks, lints and builds the app, and runs browser tests with virtual audio.
+# Validates Terraform and mocked readiness plans, builds and lints the app, and tests with virtual audio.
 name: Check
 on:
   pull_request:
@@ -39,6 +39,8 @@ jobs:
             terraform -chdir="$directory" init -backend=false -lockfile=readonly -input=false
             terraform -chdir="$directory" validate
           done
+      - name: Test readiness alerts with mock providers
+        run: terraform -chdir=deploy/gcp test
       - run: npm run build
       - name: Pass production builds to Tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
