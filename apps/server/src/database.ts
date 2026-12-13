@@ -1,11 +1,11 @@
-/** @file Owns Postgres connections, transactions, and ordered schema checks including active job indexes. */
+/** @file Owns Postgres connections, transactions, and ordered schema checks for job and retention indexes. */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pg, { type PoolClient, type PoolConfig } from 'pg';
 import { runner } from 'node-pg-migrate';
 
 // Append each feature migration in application order; never edit an applied migration.
-export const SCHEMA_VERSIONS = ['1760000000000_foundation', '1760000000002_accounts', '1760000000003_hosting', '1760000000004_private_cache', '1760000000005_shared_speech', '1760000000006_image_capacity', '1760000000007_active_jobs'] as const;
+export const SCHEMA_VERSIONS = ['1760000000000_foundation', '1760000000002_accounts', '1760000000003_hosting', '1760000000004_private_cache', '1760000000005_shared_speech', '1760000000006_image_capacity', '1760000000007_active_jobs', '1760000000008_maintenance'] as const;
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url));
 
 function integer(value: string | undefined, fallback: number, max: number) {

@@ -1,4 +1,4 @@
-/** @file Verifies pre-index migration, isolated speech execution, reuse, matching-claim exclusion, configured parallelism, regeneration, and retention. */
+/** @file Verifies speech and maintenance index migration, isolated speech execution, reuse, matching-claim exclusion, configured parallelism, regeneration, and retention. */
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
@@ -127,6 +127,7 @@ it('promotes existing owner pointers without losing clips, download grants, or a
   const secondKey = 'f'.repeat(64) + '.json';
   await f.pool.query('INSERT INTO service_records(namespace,key,value,account_id) VALUES($1,$2,$3,$4)', ['speech/owner-' + f.alice.id, secondKey, JSON.stringify({ id: alternate }), f.alice.id]);
   // Recreate only this disposable schema's pre-feature state, then exercise the real migration.
+  await f.pool.query('DROP INDEX account_deletions_due, media_objects_private, media_grants_owner');
   await f.pool.query('ALTER TABLE media_objects DROP COLUMN service_owned');
   await f.pool.query('DROP INDEX ai_jobs_active_owner');
   await f.pool.query('DROP INDEX ai_jobs_working_speech');
