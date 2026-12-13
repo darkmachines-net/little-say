@@ -1,4 +1,4 @@
-/** @file Verifies native clip terminal events, error fallback, queue recovery and cancellation. */
+/** @file Verifies iOS clip completion, lost finish notifications, error fallback and cancellation. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioStatus } from 'expo-audio';
@@ -15,6 +15,7 @@ function player() {
   const subscription = { remove: vi.fn() };
   return {
     play: vi.fn(), remove: vi.fn(), subscription,
+    currentStatus: { isLoaded: true, playing: true, duration: 0.5, currentTime: 0 } as AudioStatus,
     addListener: vi.fn((_event: string, listener: typeof callback) => { callback = listener; return subscription; }),
     emit: (status: Partial<AudioStatus>) => callback({ isLoaded: true, didJustFinish: false, error: null, playbackState: 'ready', ...status } as AudioStatus),
   };
@@ -71,6 +72,64 @@ describe('native audio terminal events', () => {
     clips[2].emit({ didJustFinish: true });
     expect(changes).toHaveBeenLastCalledWith(null, null);
     expect(system.speak).not.toHaveBeenCalled(); queue.stop();
+  });
+
+  it('recovers a missed finish from the stopped playhead, then ignores late events and permits replay', async () => {
+    const clips = [player(), player(), player()];
+    for (const clip of clips) native.create.mockReturnValueOnce(clip);
+    const changes = vi.fn(); const failure = vi.fn();
+    const system = { speak: vi.fn(), stop: vi.fn() };
+    const tile = starterLibrary().boards[0].tiles[0];
+    const latest = { ...tile, id: 'latest' };
+    const queue = new LatestSpeechQueue<Tile>(hybridSpeech(system, audioPlayback(), () => ({ id: 'clip', uri: 'file:///clip.wav' })), changes, failure);
+    queue.enqueue(tile); await Promise.resolve();
+    clips[0].emit({ playing: true, duration: 0.5, currentTime: 0.1 });
+    queue.enqueue({ ...tile, id: 'discard' }); queue.enqueue(latest);
+    // No more events arrive. Only the synchronous native player snapshot shows the end.
+    Object.assign(clips[0].currentStatus, { playing: false, timeControlStatus: 'paused', currentTime: 0.5 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changes).toHaveBeenLastCalledWith(latest, null);
+    expect(clips[0].remove).toHaveBeenCalledOnce();
+    clips[0].emit({ didJustFinish: true }); clips[0].emit({ error: 'late' });
+    expect(changes).toHaveBeenLastCalledWith(latest, null);
+    clips[1].emit({ didJustFinish: true });
+    expect(changes).toHaveBeenLastCalledWith(null, null);
+    queue.enqueue(latest); await Promise.resolve();
+    expect(clips[2].play).toHaveBeenCalledOnce();
+    clips[2].emit({ didJustFinish: true });
+    expect(changes).toHaveBeenLastCalledWith(null, null);
+    expect(system.speak).not.toHaveBeenCalled();
+    expect(failure).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('never infers completion from elapsed time, buffering, an unknown duration or a mid-clip pause', async () => {
+    const clip = player(); native.create.mockReturnValue(clip);
+    const driver = audioPlayback(); const done = vi.fn(); const failed = vi.fn();
+    driver.speak('file:///clip.wav', done, failed); await Promise.resolve();
+    clip.emit({ playing: true, duration: 0.5 });
+    for (const status of [
+      { playing: true, currentTime: 0.5 },
+      { playing: false, timeControlStatus: 'waiting', currentTime: 0.5 },
+      { timeControlStatus: 'paused', currentTime: 0.49 },
+      { currentTime: 0, duration: 0 },
+    ]) {
+      Object.assign(clip.currentStatus, status);
+      vi.advanceTimersByTime(1000);
+    }
+    driver.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(done).not.toHaveBeenCalled(); expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('releases a player whose status listener cannot be attached', () => {
+    const clip = player(); native.create.mockReturnValue(clip);
+    clip.addListener.mockImplementation(() => { throw new Error('Listener unavailable'); });
+    const failed = vi.fn();
+    audioPlayback().speak('file:///clip.wav', vi.fn(), failed);
+    expect(clip.remove).toHaveBeenCalledOnce();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('ignores late status and audio-mode resolution after cancellation', async () => {
