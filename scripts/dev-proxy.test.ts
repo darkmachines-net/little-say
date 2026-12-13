@@ -1,4 +1,4 @@
-/** @file Verifies development proxy origin checks, request/body forwarding, binary assets, and failure isolation. */
+/** @file Checks credential forwarding, origin and method restrictions and error handling for the local API proxy. */
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, type RequestListener, type Server } from 'node:http';
@@ -23,7 +23,7 @@ async function proxy(backend: string) {
 }
 
 describe('remote development web proxy', () => {
-  it.each(['/api/account/session', '/api/ai/jobs', '/api/pictures/assets/image.png', '/api/speech/audio.wav'])('relays only the opaque session and account identity on %s', async path => {
+  it.each(['/api/account/session', '/api/boards/propose', '/api/pictures/assets/image.png', '/api/speech/audio.wav'])('relays only the opaque session and account identity on %s', async path => {
     const session = `__session=${'a'.repeat(64)}`;
     const local = await proxy(await listen((req, res) => {
       expect(req.headers.cookie).toBe(session); expect(req.headers.authorization).toBeUndefined();

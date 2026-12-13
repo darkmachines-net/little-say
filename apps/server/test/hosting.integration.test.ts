@@ -1,4 +1,4 @@
-/** @file Verifies atomic claims, batch status, partial dispatch and time-bounded job limits, bulk media authorization, scoped cache reads, private activity summaries, durable recovery, and authorization of decoded media paths. */
+/** @file Exercises durable job admission and execution, authenticated polling, recovery, ownership and shared media in PostgreSQL. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -32,14 +32,14 @@ it('does not start a proposal when shutdown arrives during its scoped batch look
   const batches = new DatabaseCache(f.pool, f.objects, 'batches/' + f.alice.id);
   const pictures = new PictureJobs(new DatabaseCache(f.pool, f.objects, 'pictures', f.alice.id));
   const content = new GenericContent(new DatabaseCache(f.pool, f.objects, 'generic-v1'));
-  const service = new BoardPreparation(batches, { propose: vi.fn(), prepare }, pictures, content);
+  const service = new BoardPreparation(batches, { prepare }, pictures, content);
   vi.spyOn(batches, 'readRecords').mockImplementationOnce(async () => { service.close(); return new Map(); });
   const write = vi.spyOn(batches, 'write');
   try {
     await expect(service.propose({ preparationId: randomUUID(), prompt: 'Animals', board: null })).rejects.toThrow('Preparation unavailable.');
     expect(prepare).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
-  } finally { service.close(); pictures.close(); }
+  } finally { service.close(); }
 });
 
 it('loads a previous preparation by ID and scopes template and metadata reads', async () => {
@@ -57,12 +57,12 @@ it('loads a previous preparation by ID and scopes template and metadata reads', 
   const list = vi.spyOn(DatabaseCache.prototype, 'list');
   const reads = vi.spyOn(batches, 'readRecords');
   const pictures = new PictureJobs(new DatabaseCache(f.pool, f.objects, 'pictures', f.alice.id));
-  const service = new BoardPreparation(batches, { propose: vi.fn() }, pictures, new GenericContent(generic));
+  const service = new BoardPreparation(batches, { prepare: vi.fn() }, pictures, new GenericContent(generic));
   try {
     expect(await service.status(id)).toEqual(batch);
     expect(reads).toHaveBeenCalledExactlyOnceWith([`batch-${id}.json`]);
     expect(list).not.toHaveBeenCalled();
-  } finally { service.close(); pictures.close(); list.mockRestore(); }
+  } finally { service.close(); list.mockRestore(); }
 });
 
 it('checks 24 review cards in one query and rejects any missing or foreign image', async () => {
@@ -286,6 +286,33 @@ it('persists fixture speech through a worker restart and grants downloads only t
   await expect(new DatabaseCache(f.pool, restarted, 'pictures', f.alice.id).read('contract.json')).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(restarted.read('../escape')).rejects.toThrow('Invalid storage key');
 });
+it('binds standalone picture submissions, retries, polling and cancellation to the original card', async () => {
+  const f = await setup();
+  const auth = { verify: vi.fn(async () => f.identity) } as unknown as IdentityService;
+  const hosting = { ...f, enabled: true, access: new AccountAccess(f.accounts, auth) };
+  const app = await createServer({ hosting });
+  cleanup.push(() => app.close());
+  const headers = { authorization: 'Bearer parent', 'x-little-say': '1' };
+  const url = '/api/pictures/jobs';
+  const payload = {
+    requestId: randomUUID(), draftId: 'revision-1', tileId: 'mixer',
+    concept: { description: 'concrete mixer truck', features: ['mixing drum'], searchTerms: ['mixer'], emojiAccurate: false },
+    mode: 'generated', allowGeneration: true, regenerate: false, neighbors: [],
+  };
+  const job = { id: payload.requestId, draftId: payload.draftId, tileId: payload.tileId, state: 'queued' };
+  const submit = (body = payload) => app.inject({ method: 'POST', url, headers, payload: body });
+  for (let i = 0; i < 2; i++) {
+    const accepted = await submit();
+    expect(accepted.statusCode).toBe(202);
+    expect(accepted.json()).toEqual(job);
+  }
+  expect((await submit({ ...payload, tileId: 'other' })).statusCode).toBe(409);
+  const status = url + '/' + job.id;
+  expect((await app.inject({ url: status, headers })).json()).toEqual(job);
+  expect((await app.inject({ method: 'POST', url: status + '/cancel', headers })).json()).toEqual({ ...job, state: 'cancelled' });
+  expect(await f.jobs.claim(job.id)).toBeNull();
+});
+
 it.each([false, true])('requires registered accounts for AI (anonymous=%s), exposes admission retry timing, and protects CSRF, media and backups', async anonymous => {
   const f = await setup();
   Object.assign(f.identity, { emailVerified: false, ...(anonymous ? { email: null, providers: [] } : {}) });
@@ -303,32 +330,29 @@ it.each([false, true])('requires registered accounts for AI (anonymous=%s), expo
   };
   const hosting = { pool: f.pool, jobs: f.jobs, objects: f.objects, enabled: true, access: new AccountAccess(f.accounts, auth) };
   const caches = apiCaches({ ...hosting, env: {} });
-  const app = await createServer({ provider: null, ...caches, accounts: f.accounts, auth, hosting, secureCookies: true }); cleanup.push(() => app.close());
+  const app = await createServer({ ...caches, accounts: f.accounts, auth, hosting, secureCookies: true }); cleanup.push(() => app.close());
   expect((await app.inject('/api/ai/activity')).statusCode).toBe(401);
   const csrf = await app.inject('/api/account/csrf'), initialCookie = String(csrf.headers['set-cookie']).split(';')[0];
   const login = await app.inject({ method: 'POST', url: '/api/account/session', headers: { cookie: initialCookie, 'x-little-say': '1', 'x-little-say-csrf': csrf.json().csrfToken }, payload: { idToken: 'fixture', guest: anonymous } });
   if (anonymous) {
     expect(login.statusCode).toBe(401);
-    expect((await app.inject({ method: 'POST', url: '/api/ai/jobs', headers: { authorization: 'Bearer legacy', 'x-little-say': '1' }, payload: { id: randomUUID(), kind: 'speech', input: { text: 'Hello', language: 'en' } } })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/speech', headers: { authorization: 'Bearer legacy', 'x-little-say': '1', 'x-little-say-request': randomUUID() }, payload: { text: 'Hello', language: 'en' } })).statusCode).toBe(401);
     return;
   }
   expect(login.statusCode).toBe(200); expect(login.headers['set-cookie']).toMatch(/^__session=[a-f0-9]{64}; Path=\/api; HttpOnly; SameSite=Strict;.*Secure$/);
   const headers = { cookie: String(login.headers['set-cookie']).split(';')[0], 'x-little-say': '1', 'x-little-say-csrf': csrf.json().csrfToken };
-  const id = randomUUID(), payload = { id, kind: 'speech', input: { text: 'Hello', language: 'en' } };
-  expect((await app.inject({ method: 'POST', url: '/api/ai/jobs', headers: { ...headers, 'x-little-say-csrf': 'wrong' }, payload })).statusCode).toBe(403);
+  const id = randomUUID(), payload = { text: 'Hello', language: 'en' };
+  expect((await app.inject({ method: 'POST', url: '/api/speech', headers: { ...headers, 'x-little-say-request': id, 'x-little-say-csrf': 'wrong' }, payload })).statusCode).toBe(403);
   expect((await app.inject({ url: '/api/account/backup', headers })).statusCode).toBe(403);
-  const accepted = await app.inject({ method: 'POST', url: '/api/ai/jobs', headers, payload }); expect(accepted.statusCode).toBe(202);
+  const accepted = await app.inject({ method: 'POST', url: '/api/speech', headers: { ...headers, 'x-little-say-request': id }, payload }); expect(accepted.statusCode).toBe(202);
   const queued = randomUUID(), rejected = randomUUID();
   await f.jobs.submit(f.alice.id, queued, 'speech', { text: 'Another clip', language: 'en' });
   const origin = 'http://localhost:8081';
-  const directThrottle = await app.inject({ method: 'POST', url: '/api/ai/jobs', headers: { ...headers, origin }, payload: { ...payload, id: rejected } });
-  const legacyThrottle = await app.inject({ method: 'POST', url: '/api/speech', headers: { ...headers, origin, 'x-little-say-request': rejected }, payload: payload.input });
-  for (const response of [directThrottle, legacyThrottle]) {
-    expect(response.statusCode).toBe(429);
-    expect(response.headers['retry-after']).toBe('2');
-    expect(response.headers['access-control-expose-headers']).toBe('Retry-After');
-    expect(response.json()).toMatchObject({ error: 'Audio is still being prepared. Please try again shortly.', reason: 'queue-full', retryAfterSeconds: 2 });
-  }
+  const response = await app.inject({ method: 'POST', url: '/api/speech', headers: { ...headers, origin, 'x-little-say-request': rejected }, payload });
+  expect(response.statusCode).toBe(429);
+  expect(response.headers['retry-after']).toBe('2');
+  expect(response.headers['access-control-expose-headers']).toBe('Retry-After');
+  expect(response.json()).toMatchObject({ error: 'Audio is still being prepared. Please try again shortly.', reason: 'queue-full', retryAfterSeconds: 2 });
   expect(await f.jobs.get(f.alice.id, rejected)).toBeNull();
   await f.jobs.submit(f.bob.id, randomUUID(), 'proposal', { prompt: 'Another account’s board' });
   const expired = randomUUID(), active = randomUUID();
@@ -362,7 +386,7 @@ it.each([false, true])('requires registered accounts for AI (anonymous=%s), expo
   expect((await app.inject({ url: media, headers: { authorization: 'Bearer other' } })).statusCode).toBe(404);
   expect((await app.inject({ url: encodedMedia, headers: { authorization: 'Bearer other' } })).statusCode).toBe(404);
   const reusedId = randomUUID(), otherHeaders = { authorization: 'Bearer other', 'x-little-say': '1', 'x-little-say-request': reusedId };
-  expect((await app.inject({ method: 'POST', url: '/api/speech', headers: otherHeaders, payload: payload.input })).statusCode).toBe(202);
+  expect((await app.inject({ method: 'POST', url: '/api/speech', headers: otherHeaders, payload })).statusCode).toBe(202);
   const reusedJob = (await f.jobs.claim(reusedId))!;
   const reused = await executeJob({ ...hosting, env: {} }, reusedJob, new AbortController().signal);
   await f.jobs.finish(reusedJob, reused);

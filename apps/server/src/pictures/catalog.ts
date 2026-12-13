@@ -1,17 +1,17 @@
-/** @file Searches licensed symbol metadata and bounds downloads before rasterizing catalog-owned images. */
+/** @file Searches licensed Mulberry symbols and bounds downloads before rasterizing approved artwork. */
 
 import sharp from 'sharp';
-import { catalogEntrySchema, type CatalogEntry, type PicturePolicy } from '@little-say/core';
+import { catalogEntrySchema, type CatalogEntry } from '@little-say/core';
 import data from './data/catalog.json';
 
 const catalog = data.map(entry => catalogEntrySchema.parse(entry));
 const tokens = (value: string) => value.toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const index = catalog.map(entry => ({ entry, words: new Set(tokens([entry.name, ...entry.terms].join(' '))) }));
 
-/** Return at most twelve candidates from the selected style, ranked by exact names and matching words. */
-export function searchPictures(query: string, style: PicturePolicy['style'], limit = 12): CatalogEntry[] {
+/** Rank at most twelve catalog candidates by exact name and matching words. */
+export function searchPictures(query: string, limit = 12): CatalogEntry[] {
   const words = tokens(query); if (!words.length) return [];
-  return index.filter(item => item.entry.style === style).map(item => ({ entry: item.entry, score: words.reduce((score, word) => score + (item.words.has(word) ? 1 : 0), 0) + (item.entry.name.toLowerCase() === query.toLowerCase().trim() ? 10 : 0) }))
+  return index.map(item => ({ entry: item.entry, score: words.reduce((score, word) => score + (item.words.has(word) ? 1 : 0), 0) + (item.entry.name.toLowerCase() === query.toLowerCase().trim() ? 10 : 0) }))
     .filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).slice(0, Math.min(12, limit)).map(item => item.entry);
 }
 

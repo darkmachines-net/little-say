@@ -11,7 +11,7 @@ test('shows editable words during picture lookup without an acceptance action', 
   await page.route('**/api/pictures/batches/*', route => route.fulfill({ json: batch() }));
   await page.route('**/api/boards/propose', route => {
     id = route.request().postDataJSON().preparationId;
-    return route.fulfill({ json: { preparation: batch(), boardId: null, baseRevision: null, proposal: { title: 'Animals and machines', explanation: 'Here is your draft.', needsClarification: false, picturePolicy: { mode: 'auto', style: 'color', consistent: false }, tiles: [
+    return route.fulfill({ json: { preparation: batch(), boardId: null, baseRevision: null, proposal: { title: 'Animals and machines', explanation: 'Here is your draft.', needsClarification: false, picturePolicy: { mode: 'auto' }, tiles: [
       { existingId: null, label: 'Cow', speech: 'Cow', language: 'en-US', emoji: '🐄', color: 'sage' },
       { existingId: null, label: 'Excavator', speech: 'Excavator', language: 'en-US', emoji: '🚜', color: 'peach' },
     ] } } });
@@ -30,7 +30,7 @@ test('saves exactly the visible draft and cancels pending generation', async ({ 
   const seed = seeds['mulberry-806']; let batchId = ''; let cancelled = false; let polls = 0;
   await page.route('**/api/boards/propose', route => {
     const input = route.request().postDataJSON(); batchId = input.preparationId;
-    return route.fulfill({ json: { boardId: null, baseRevision: null, proposal: { title: 'Animals and machines', explanation: 'Here is your draft.', needsClarification: false, picturePolicy: { mode: 'auto', style: 'color', consistent: false }, tiles: [
+    return route.fulfill({ json: { boardId: null, baseRevision: null, proposal: { title: 'Animals and machines', explanation: 'Here is your draft.', needsClarification: false, picturePolicy: { mode: 'auto' }, tiles: [
       { existingId: null, label: 'Cow', speech: 'Cow', language: 'en-US', emoji: '🐄', color: 'sage' },
       { existingId: null, label: 'Excavator', speech: 'Excavator', language: 'en-US', emoji: '🚜', color: 'peach' },
     ] }, preparation: { id: batchId, state: 'working', tiles: [{ index: 0, state: 'ready', result: { kind: 'generated', assetId: seed.digest, description: 'cow', model: 'fixture', style: 'color' } }, { index: 1, state: 'generating' }] } } });

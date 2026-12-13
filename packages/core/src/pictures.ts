@@ -1,17 +1,17 @@
-/** @file Defines picture preference, catalog, and preparation schemas together with board-wide source selection. */
+/** @file Defines picture source choices, color asset provenance, standalone picture requests and board-wide source selection. */
 
 import { z } from 'zod';
 
 export const pictureModeSchema = z.enum(['auto', 'library', 'generated', 'emoji']);
-export const pictureStyleSchema = z.enum(['color', 'line']);
-export const picturePolicySchema = z.object({ mode: pictureModeSchema, style: pictureStyleSchema, consistent: z.boolean() });
+export const pictureStyleSchema = z.literal('color');
+export const picturePolicySchema = z.object({ mode: pictureModeSchema });
 export type PicturePolicy = z.infer<typeof picturePolicySchema>;
-export const defaultPicturePolicy: PicturePolicy = { mode: 'auto', style: 'color', consistent: false };
-export const pictureOptionsSchema = z.object({ locked: z.boolean(), instruction: z.string().max(500), mode: pictureModeSchema.optional(), style: pictureStyleSchema.optional() });
+export const defaultPicturePolicy: PicturePolicy = { mode: 'auto' };
+export const pictureOptionsSchema = z.object({ locked: z.boolean(), instruction: z.string().max(500), mode: pictureModeSchema.optional() });
 export const pictureConceptSchema = z.object({ description: z.string().min(1).max(300), features: z.array(z.string().min(1).max(100)).max(8), searchTerms: z.array(z.string().min(1).max(80)).min(1).max(6), emojiAccurate: z.boolean() });
 export type PictureConcept = z.infer<typeof pictureConceptSchema>;
 export const pictureAssetIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
-const pictureProvenanceSchema = z.object({ library: z.enum(['mulberry', 'openmoji']), sourceId: z.string().max(150), sourceUrl: z.string().url().max(500), author: z.string().max(200), license: z.literal('CC-BY-SA-4.0'), modified: z.string().max(200) });
+const pictureProvenanceSchema = z.object({ library: z.literal('mulberry'), sourceId: z.string().max(150), sourceUrl: z.string().url().max(500), author: z.string().max(200), license: z.literal('CC-BY-SA-4.0'), modified: z.string().max(200) });
 export const libraryPictureSchema = z.object({ kind: z.literal('library'), assetId: pictureAssetIdSchema, style: pictureStyleSchema, provenance: pictureProvenanceSchema });
 export const generatedPictureSchema = z.object({ kind: z.literal('generated'), assetId: pictureAssetIdSchema, style: pictureStyleSchema, description: z.string().max(800), model: z.string().max(100) });
 export const unresolvedPictureSchema = z.object({ kind: z.literal('unresolved'), reason: z.string().min(1).max(300) });
@@ -26,12 +26,11 @@ export type PictureAnalysisRequest = z.infer<typeof pictureAnalysisRequestSchema
 export const pictureAnalysisSchema = z.object({ tiles: z.array(z.object({ id: z.string(), emoji: z.string().min(1).max(32), concept: pictureConceptSchema })) });
 export const pictureJobRequestSchema = z.object({
   requestId: z.string().uuid(), draftId: z.string().max(100), tileId: z.string().max(100), concept: pictureConceptSchema,
-  style: pictureStyleSchema, mode: z.enum(['auto', 'library', 'generated']), allowGeneration: z.boolean(), regenerate: z.boolean(),
+  mode: z.enum(['auto', 'library', 'generated']), allowGeneration: z.boolean(), regenerate: z.boolean(),
   neighbors: z.array(z.string().max(300)).max(23),
 });
 export type PictureJobRequest = z.infer<typeof pictureJobRequestSchema>;
-export const pictureJobSchema = z.object({ id: z.string().uuid(), draftId: z.string(), tileId: z.string(), state: z.enum(['queued', 'working', 'complete', 'cancelled', 'error']), phase: z.enum(['finding', 'generating']).optional(), result: resolvedPictureSchema.optional(), error: z.string().optional() });
-export type PictureJob = z.infer<typeof pictureJobSchema>;
+export const pictureJobSchema = z.object({ id: z.string().uuid(), draftId: z.string(), tileId: z.string(), state: z.enum(['queued', 'working', 'complete', 'cancelled', 'error']), result: resolvedPictureSchema.optional(), error: z.string().optional() });
 
 /** Per-card preparation distinguishes a suitable picture from a merely saveable fallback. */
 const preparedTileSchema = z.object({
@@ -48,7 +47,7 @@ export type PictureBatch = z.infer<typeof pictureBatchSchema>;
 /** Normalize presentation selectors so visually identical emoji are compared together. */
 function normalizedEmoji(value: string): string { return value.replace(/[\uFE0E\uFE0F]/g, '').normalize('NFC'); }
 
-/** Decide which unprotected cards need illustrations; Automatic fills only gaps, including for legacy consistent=true preferences. */
+/** Select unprotected cards for illustration. Automatic mode fills only gaps. */
 export function pictureTargets(tiles: { id: string; emoji: string; concept: PictureConcept; locked: boolean; mode?: PicturePolicy['mode'] }[], policy: PicturePolicy): Set<string> {
   const weak = new Set(tiles.filter(tile => !tile.concept.emojiAccurate || tiles.some(other => other.id !== tile.id && normalizedEmoji(other.emoji) === normalizedEmoji(tile.emoji) && other.concept.description.toLowerCase() !== tile.concept.description.toLowerCase())).map(tile => tile.id));
   return new Set(tiles.filter(tile => !tile.locked && (tile.mode ?? policy.mode) !== 'emoji' && ((tile.mode ?? policy.mode) !== 'auto' || weak.has(tile.id))).map(tile => tile.id));

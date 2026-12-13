@@ -1,15 +1,15 @@
-/** @file Supplies explicit non-production AI fixtures for local end-to-end checks without network calls or charges. */
+/** @file Supplies deterministic prepared boards, picture analysis and speech for local end-to-end checks. */
 import { type AiProvider } from '../provider';
 import { type PictureProvider } from '../pictures/provider';
 import { pcmToWav } from '../synthesis';
 import { type GeneratedBoard } from '@little-say/core';
 
-/** Return deterministic data; hosted configuration rejects fixture mode in production. */
+/** Return a prepared emoji board and synthetic media. Production rejects fixture mode. */
 export function fixtureProviders() {
-  const board: GeneratedBoard = { title: 'Local test board', explanation: 'Local fixture; no AI service was called.', needsClarification: false, tiles: [{ existingId: null, label: 'Hello', speech: 'Hello', language: 'en-US', emoji: '👋', color: 'sage' }] };
+  const board: GeneratedBoard = { title: 'Local test board', explanation: 'Local fixture; no AI service was called.', needsClarification: false, picturePolicy: { mode: 'emoji' }, tiles: [{ existingId: null, label: 'Hello', speech: 'Hello', language: 'en-US', emoji: '👋', color: 'sage', pictureConcept: { description: 'hello', features: [], searchTerms: ['hello'], emojiAccurate: true } }] };
   const boards: AiProvider = {
-    /** Return a detached single-card fixture. */
-    async propose() { return structuredClone(board); },
+    /** Return one card with a concept that needs no picture generation. */
+    async prepare() { return structuredClone(board); },
   };
   const pictures: PictureProvider = {
     model: 'local-fixture',

@@ -62,7 +62,7 @@ The board and card editors record AI consent before requesting picture preparati
 
 PNG downloads are digest-verified before references are saveable. The [local data module](../data/README.md) owns storage formats, serialized writes, draft retention, and pruning. Core's [library migration](../../../../packages/core/README.md) preserves older board appearance.
 
-The [server picture module](../../../server/src/pictures/README.md) owns protocol compatibility, catalog licenses, queue behavior, and retention. UI source controls are documented only in the [UI module](../ui/README.md#picture-controls).
+The [server picture module](../../../server/src/pictures/README.md) owns the batch protocol, catalog licenses, queue behavior, and retention. UI source controls are documented only in the [UI module](../ui/README.md#picture-controls).
 
 `useBoardAssistant` owns request identity, cancellation, and stable tile IDs across picture updates. Stopping, direct preview edits, or accepting detaches the request before aborting so late results cannot overwrite changes. Board previews publish words with retained or fallback images before downloads, then publish each verified picture independently. Picture readiness counts local availability, with distinct lookup, generation, and download states. New-card placeholders are presentation only; stopping retains a usable fallback. Queue and drafting messages follow the observed AI job state. A rejected prompt stays editable during the server’s retry window and must be sent explicitly again. Each completed turn saves automatically. Stopping saves the visible usable result and cancels unfinished work. See the [workspace UI contract](../ui/README.md#home-editing-and-play) for merge, navigation, and local draft behavior.
 
