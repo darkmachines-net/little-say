@@ -1,4 +1,4 @@
-/** @file Verifies resolved Luna defaults, literal prompt data, scoped candidate IDs and speech requests. */
+/** @file Verifies resolved Luna defaults, literal prompt data, scoped candidate IDs and speech usage. */
 
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -33,7 +33,7 @@ vi.mock('openai/realtime/ws', () => ({
       calls.send(payload);
       this.emit('response.output_audio.delta', { delta: Buffer.alloc(2).toString('base64') });
       this.emit('response.output_audio_transcript.done', { transcript: 'Bonjour' });
-      this.emit('response.done', { response: { status: 'completed' } });
+      this.emit('response.done', { response: { status: 'completed', usage: { input_tokens: 15, output_tokens: 27 } } });
     }
     /** No resources are owned by this transport fixture. */
     close() {}
@@ -168,7 +168,9 @@ it.each(environments)('uses $name speech settings with literal language and text
   const generate = openAISynthesis(env, profile)!;
   for (const language of ['en-US', 'fr-FR', 'ja-JP', data]) {
     const input = { text: 'Bonjour', language };
-    const audio = await generate(input);
+    const usage = vi.fn();
+    const audio = await generate(input, usage);
+    expect(usage).toHaveBeenCalledWith({ inputTokens: 15, outputTokens: 27 });
     expect(audio.subarray(0, 4).toString()).toBe('RIFF');
     expect(calls.send).toHaveBeenLastCalledWith({ type: 'response.create', response: {
       conversation: 'none', output_modalities: ['audio'], max_output_tokens: 1024,

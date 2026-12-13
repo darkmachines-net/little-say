@@ -1,8 +1,9 @@
 /**
- * @file Generates bounded WAV speech through OpenAI Realtime and classifies media failures without response content.
+ * @file Generates bounded WAV speech through cancellable Realtime sessions and reports usage and failures without response content.
  */
 
-import { speechInstructions } from './prompts';
+import { productPrompts } from './prompts';
+import { generationSettings } from './generation-settings';
 import OpenAI from 'openai';
 import { OpenAIRealtimeWS } from 'openai/realtime/ws';
 import { openAICredential } from './openai-auth';
@@ -11,7 +12,7 @@ import { type SpeechInput } from '@little-say/core';
 export const MAX_SPEECH_BYTES = 960044; // At most 20 seconds of 24 kHz mono PCM.
 /** Resolve the model, voice, and output format identity used to distinguish cached pronunciations. */
 export function speechProfile(env: NodeJS.ProcessEnv) {
-  return { model: env.OPENAI_SPEECH_MODEL || 'gpt-realtime-2.1-mini', voice: env.OPENAI_SPEECH_VOICE || 'marin', version: 1, format: 'wav-24000-mono' };
+  return { ...generationSettings(env).speech, version: 1, format: 'wav-24000-mono' };
 }
 export type SpeechProfile = ReturnType<typeof speechProfile>;
 
@@ -44,12 +45,15 @@ export function pcmToWav(pcm: Buffer): Buffer {
 /**
  * Return a speech generator or null without configured credentials. Each request resolves its credential
  * before opening a connection it owns and closes, rejecting timeout, oversized output, or a mismatched transcript.
+ * Callers can override the instruction snapshot and cancel all sessions for the instance. Each invocation
+ * may observe its own reported token counts, including for a completed but mismatched transcript.
  */
-export function openAISynthesis(env: NodeJS.ProcessEnv, profile: SpeechProfile) {
+export function openAISynthesis(env: NodeJS.ProcessEnv, profile: SpeechProfile, prompts = productPrompts, signal?: AbortSignal) {
   const apiKey = openAICredential(env);
   if (!apiKey) return null;
   const client = new OpenAI({ apiKey });
-  return (input: SpeechInput): Promise<Buffer> => OpenAIRealtimeWS.create(client, {
+  const { speechInstructions } = prompts;
+  return (input: SpeechInput, usage?: (tokens: { inputTokens?: number; outputTokens?: number }) => void): Promise<Buffer> => OpenAIRealtimeWS.create(client, {
     model: profile.model, options: { handshakeTimeout: 10000 },
   }).then(connection => new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -58,13 +62,17 @@ export function openAISynthesis(env: NodeJS.ProcessEnv, profile: SpeechProfile) 
     let settled = false;
     const finish = (error?: Error, audio?: Buffer) => {
       if (settled) return;
-      settled = true; clearTimeout(timeout); connection.close();
+      settled = true; clearTimeout(timeout); signal?.removeEventListener('abort', cancel); connection.close();
       if (error) reject(error); else resolve(audio!);
     };
+    const cancel = () => finish(new Error('Speech cancelled.'));
     const timeout = setTimeout(() => finish(new SpeechSynthesisError('timeout', 'Speech generation timed out.')), 45000);
     connection.on('error', error => finish(new SpeechSynthesisError(error.error ? 'realtime-provider' : 'realtime-connection', 'Speech generation failed.')));
     connection.socket.on('close', () => finish(new SpeechSynthesisError('realtime-connection', 'Speech connection closed before completion.')));
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) return cancel();
     connection.on('session.created', () => {
+      if (settled) return;
       connection.send({ type: 'response.create', response: {
         conversation: 'none', output_modalities: ['audio'], max_output_tokens: 1024,
         audio: { output: { voice: profile.voice, format: { type: 'audio/pcm', rate: 24000 } } },
@@ -81,6 +89,8 @@ export function openAISynthesis(env: NodeJS.ProcessEnv, profile: SpeechProfile) 
     connection.on('response.output_audio_transcript.done', event => { transcript += event.transcript; });
     connection.on('response.done', event => {
       if (settled) return;
+      const counts = event.response.usage;
+      if (counts) usage?.({ inputTokens: counts.input_tokens, outputTokens: counts.output_tokens });
       if (event.response.status !== 'completed' || !transcriptMatches(input.text, transcript)) {
         finish(new SpeechSynthesisError(event.response.status === 'completed' ? 'transcript-mismatch' : 'incomplete', 'Speech did not match the requested words.')); return;
       }
