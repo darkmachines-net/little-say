@@ -63,6 +63,8 @@ Integration coverage includes migrations/locks, owner isolation, concurrent quot
 
 ## Live AI and device validation
 
+[Little Lab](../scripts/board-lab/README.md) covers the interactive playground, its isolated Chromium suite, and versioned board, picture, speech and complete-board evaluations.
+
 `npm run eval:ai` makes billable model calls for board creation/refinement and language/photo retention. Use `-- --filter profile` to narrow the cases. `npm run eval:pictures` checks concept/library matches; `-- --generate` permits up to six generated pictures, and `-- --animals --generate` produces an animal comparison. Picture evaluation writes its results under ignored `artifacts/picture-evaluation/`. Ordinary tests and CI never run live evaluations. Inspect the actual artwork and pronunciation; model review alone does not establish suitability for a child.
 
 Native component tests mock React Native primitives. Browser inset/keyboard overrides verify layout constraints, not Android IME geometry. Before distribution, exercise a signed build on iPad and Android: touch/swipe/multitouch, parent holds and containment, language pronunciation, offline clips, volume/silent mode, native photo crop, background/restart recovery, and failed saves. Check status bars, cutouts, gesture/three-button navigation, long dialogs, and rotation.

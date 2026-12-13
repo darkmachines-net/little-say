@@ -140,7 +140,7 @@ for (let repeat = 1; repeat <= repeats && !controller.signal.aborted; repeat++) 
     if (controller.signal.aborted) break;
   }
 }
-console.log('Report ' + report.id + ' · saved under artifacts/board-lab/reports/.');
+console.log('Report ' + report.id + ' · open Evaluations in Little Lab.');
 if (
   controller.signal.aborted ||
   report.rows.some(
