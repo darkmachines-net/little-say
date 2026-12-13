@@ -1,4 +1,4 @@
-/** @file Stores immutable media and speech pointers with independent download grants, plus private caches backed by files or a database. */
+/** @file Stores immutable media and bulk-readable cache records with independent download grants, plus private caches backed by files or a database. */
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, writeFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -19,6 +19,10 @@ export interface CacheStore {
   readonly shared: boolean;
   /** Read bytes or throw ENOENT for compatibility with cache-miss handling. */
   read(key: string): Promise<Buffer>;
+  /** Fetch JSON records by exact key, leaving missing records out of the map. */
+  readRecords(keys: string[]): Promise<Map<string, Buffer>>;
+  /** Select generic template candidates by vocabulary term when backed by PostgreSQL. */
+  relatedTemplates?(terms: string[]): Promise<Map<string, Buffer>>;
   /** Commit an entire JSON record or immutable media object. */
   write(key: string, value: Buffer | string): Promise<void>;
   /** Enumerate record names, excluding binary objects. */
@@ -57,6 +61,15 @@ class FileCache implements CacheStore {
   constructor(private root: string) { this.objects = new FileObjects(root); }
   /** Read a cache record or report a missing entry. */
   async read(key: string) { return await this.objects.read(key) ?? absent(); }
+  /** Read only the requested files, preserving failures other than cache misses. */
+  async readRecords(keys: string[]) {
+    const records = new Map<string, Buffer>();
+    for (const key of new Set(keys)) {
+      const value = await this.objects.read(key);
+      if (value) records.set(key, value);
+    }
+    return records;
+  }
   /** Atomically persist metadata or bytes. */
   async write(key: string, value: Buffer | string) { await this.objects.write(key, Buffer.from(value)); }
   /** List the cache after creating its directory if needed. */
@@ -85,6 +98,22 @@ export class DatabaseCache implements CacheStore {
       await this.grant(db, key);
       return await this.objects.read(this.namespace + '/' + key) ?? absent();
     });
+  }
+  /** Fetch one namespace's requested metadata in one round trip using the composite primary key. */
+  async readRecords(keys: string[]) {
+    if (!keys.length) return new Map<string, Buffer>();
+    const result = await this.pool.query<{ key: string; data: string }>(
+      'SELECT key,value::text AS data FROM service_records WHERE namespace=$1 AND key=ANY($2::text[])',
+      [this.recordNamespace(), keys.map(valid)]);
+    return new Map(result.rows.map(row => [row.key, Buffer.from(row.data)]));
+  }
+  /** Return only candidate templates in stable key order. GenericContent validates and ranks each one. */
+  async relatedTemplates(terms: string[]) {
+    if (!terms.length || this.recordNamespace() !== 'generic-v1') return new Map<string, Buffer>();
+    const result = await this.pool.query<{ key: string; data: string }>(
+      `SELECT key,value::text AS data FROM service_records
+       WHERE namespace='generic-v1' AND key LIKE 'template-%' AND (value->'terms') ?| $1::text[] ORDER BY key`, [terms]);
+    return new Map(result.rows.map(row => [row.key, Buffer.from(row.data)]));
   }
   /** Persist media with access/retention metadata, or upsert JSON; speech pointers survive deletion of their originating account. */
   async write(key: string, value: Buffer | string) {
