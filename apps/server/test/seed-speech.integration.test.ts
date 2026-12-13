@@ -1,5 +1,5 @@
-/** @file Verifies real starter seeds, shared-account reuse, repeatable initialization, public playback, and Google/email and guest generation boundaries in Postgres. */
-import { afterEach, expect, it } from 'vitest';
+/** @file Verifies real starter seeds, shared-account reuse, repeatable initialization, single-read public playback, and Google/email and guest generation boundaries in Postgres. */
+import { afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -71,7 +71,9 @@ it('preserves newer shared takes on reseeding and uses the same updated take for
   const ordinary = new SpeechCache(new DatabaseCache(f.pool, f.objects, 'speech', f.account.id), manifest.profile, async () => pcmToWav(Buffer.alloc(100, 1)));
   const replacement = await ordinary.get(input, true);
   expect(await canReadMedia(f.pool, 'speech', replacement.id + '.wav')).toBe(false);
+  const read = vi.spyOn(f.objects, 'read');
   const response = await f.app.inject({ method: 'POST', url: '/api/speech', headers, payload: input });
+  expect(read).toHaveBeenCalledExactlyOnceWith('speech/' + replacement.id + '.wav');
   expect(response.json()).toEqual({ ...input, id: replacement.id, cacheHit: true });
   expect((await f.app.inject(`/api/speech/${replacement.id}.wav`)).statusCode).toBe(200);
   await seedStarterSpeech(f.pool, f.objects);
