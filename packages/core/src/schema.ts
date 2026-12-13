@@ -55,14 +55,7 @@ export const draftBoardSchema = boardFields.extend({ tiles: z.array(tileSchema).
 const boardSuggestionSchema = z.object({ base: draftBoardSchema, board: boardSchema });
 export type BoardSuggestion = z.infer<typeof boardSuggestionSchema>;
 const settingsSchema = z.object({
-  backendUrl: z.string().max(500), voices: z.record(z.string(), z.string()),
   activeBoardId: z.string().nullable(), aiConsent: z.boolean(),
-  autoSpeech: z.boolean().default(true),
-  // Read retired media preferences for compatibility; device loading restores the app defaults.
-  voiceSources: z.record(z.string(), z.enum(['ai', 'device'])).optional(),
-  pictureDefaults: picturePolicySchema.optional(),
-  // Read older libraries losslessly; picture source now governs generation instead of this legacy flag.
-  autoImages: z.boolean().optional(),
   boardLanguages: z.record(z.string(), languageSchema).optional(),
   languageProfile: languageProfileSchema.optional(),
 });

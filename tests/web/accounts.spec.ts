@@ -49,7 +49,7 @@ test('web sign-in gates legacy local boards, cancelled forms, settings links, an
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Create Little Say account', exact: true }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  const library = starterLibrary(); library.settings.autoSpeech = false;
+  const library = starterLibrary();
   await page.evaluate(async library => {
     const db = await new Promise<IDBDatabase>(resolve => { const r = indexedDB.open('little-say'); r.onsuccess = () => resolve(r.result); });
     await new Promise<void>(resolve => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put({ ...library, settings: { ...library.settings, accountChoiceMade: true } }, 'library'); tx.oncomplete = () => resolve(); }); db.close();
@@ -115,7 +115,7 @@ test('accounts restore all asset types to a fresh device and merge offline confl
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XcAAAAASUVORK5CYII=';
     const pictureId = createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex');
     const audio = pcmToWav(Buffer.alloc(2400)); const audioId = createHash('sha256').update(audio).digest('hex');
-    const library = starterLibrary(); library.settings.autoSpeech = false; library.settings.aiConsent = false;
+    const library = starterLibrary(); library.settings.aiConsent = false;
     library.boards = [library.boards[0]];
     library.boards[0].tiles[0].illustration = { kind: 'photo', assetId: 'family-photo', zoom: 1.4, x: 0.2, y: -0.3 };
     library.boards[0].tiles[1].illustration = { kind: 'generated', assetId: pictureId, style: 'color', description: 'Test picture', model: 'fixture' };
@@ -242,7 +242,7 @@ test('sign-in centers sync progress on Home and retry opens an empty library rea
   await expect(page.getByRole('textbox', { name: 'Board title', exact: true })).toBeVisible();
 });
 
-test('cross-tab account changes and legacy server overrides never silently redirect a backup', async ({ page, context }) => {
+test('cross-tab changes and injected device settings cannot redirect a backup', async ({ page, context }) => {
   const emails = [randomUUID() + '@example.test', randomUUID() + '@example.test'];
   for (const email of emails) {
     const created = await page.request.post('http://' + process.env.FIREBASE_AUTH_EMULATOR_HOST + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key', { data: { email, password, returnSecureToken: true } });
@@ -291,7 +291,6 @@ test('cross-tab account changes and legacy server overrides never silently redir
     await other.reload();
     await other.goto('/app/settings/backup');
     await expect(other.getByText('Up to date', { exact: true })).toBeVisible();
-    expect((await readLibrary(other)).settings.backendUrl).toBe('');
     expect(sent).toEqual([]);
   } finally { await other.close(); }
 });

@@ -9,7 +9,7 @@ const profile = { languages: ['es-ES', 'fr-FR'], defaultLanguage: 'fr-FR' };
 describe('device language preferences', () => {
   it('opens a fresh device with its local language and leaves boards to account entry', () => {
     const library = newLibrary('fr-ca');
-    expect(library).toEqual({ version: 2, boards: [], settings: { backendUrl: '', voices: {}, voiceSources: {}, autoSpeech: true, activeBoardId: null, aiConsent: false, languageProfile: { languages: ['fr-CA'], defaultLanguage: 'fr-CA' } } });
+    expect(library).toEqual({ version: 2, boards: [], settings: { activeBoardId: null, aiConsent: false, languageProfile: { languages: ['fr-CA'], defaultLanguage: 'fr-CA' } } });
     expect(migrateLibrary(library)).toEqual(library);
   });
   it('starts with the device locale and accepts regional and custom languages', () => {

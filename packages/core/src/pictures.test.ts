@@ -1,4 +1,4 @@
-/** @file Verifies semantic collision fallback, explicit picture policies, protected assets, and lossless library migration. */
+/** @file Checks source selection, protected pictures, ambiguous emoji and saved artwork. */
 
 import { describe, expect, it } from 'vitest';
 import { applyProposal, boardContext, migrateLibrary } from './schema';
@@ -29,7 +29,7 @@ describe('picture persistence and AI edits', () => {
   it('migrates v1 without changing pictures, language settings or crop framing', () => {
     const library = starterLibrary(); library.boards[0].tiles[0].illustration = { kind: 'photo', assetId: 'local-only', zoom: 1.8, x: 0.4, y: -0.1 };
     const migrated = migrateLibrary({ ...library, version: 1 });
-    expect(migrated).toEqual(library); expect(migrated.version).toBe(2); expect(migrated.settings.autoImages).toBeUndefined();
+    expect(migrated).toEqual(library); expect(migrated.version).toBe(2);
   });
   it('preserves generated assets in text-only edits and omits asset IDs from network context', () => {
     const board = starterLibrary().boards[0];

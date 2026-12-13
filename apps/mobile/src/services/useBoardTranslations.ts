@@ -1,4 +1,4 @@
-/** @file Prepares missing board translations after closing language controls, retaining edits and jobs across navigation. */
+/** @file Requests missing translations on the configured service and applies only current board revisions. */
 
 import { useEffect, useRef, useState } from 'react';
 import { applyTranslations, boardWithProfileLanguages, missingTranslations, reviseBoard, type Board } from '@little-say/core';
@@ -49,7 +49,7 @@ export function useBoardTranslations(store: Pick<ReturnType<typeof useLibrary>, 
         await latest.current.store.change(current => ({ ...current, settings: { ...current.settings, aiConsent: true } }));
       }
       if (!active()) return;
-      const result = await prepareTranslations(library.settings.backendUrl, request, controller.signal);
+      const result = await prepareTranslations(request, controller.signal);
       if (!active()) return;
       let previous: Board | undefined;
       const saving = latest.current.store.change(current => {

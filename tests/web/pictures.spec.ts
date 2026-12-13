@@ -1,4 +1,4 @@
-/** @file Verifies confirmed queue feedback, live picture stages, saved turns, play handoff, and offline fallbacks. */
+/** @file Exercises prepared board batches, manual card and board changes, progressive previews and offline retention. */
 
 import { test, expect, type Page } from '@playwright/test';
 import { waitForAiTurn, openBoardPictures } from './boardEditor';
@@ -39,7 +39,34 @@ async function mockPictures(page: Page, pending = false) {
   await page.route('**/api/pictures/review', route => route.fulfill({ json: { rejected: [] } }));
   return { jobs, cancelled, images, ready };
 }
-test.beforeEach(async ({ page }) => { await openExistingLibrary(page, { voiceSources: { 'en-US': 'device', 'ru-RU': 'device' } }); });
+
+async function prepareDraft(page: Page, proposal = draft(), mode: 'complete' | 'pending' | 'fallback' = 'complete') {
+  const { jobs, cancelled, images } = await mockPictures(page);
+  const ready = new Set<string>();
+  let id = '';
+  const batch = () => {
+    let running = 0;
+    const tiles = proposal.proposal.tiles.map(({ label }, index) => {
+      const image = images[labels.indexOf(label)];
+      if (!image) return { index, state: 'ready' };
+      if (mode === 'fallback') return { index, state: 'fallback' };
+      if (mode === 'pending' && !ready.has(label)) return { index, state: running++ < 2 ? 'generating' : 'queued' };
+      return { index, state: 'ready', result: { kind: 'generated', assetId: image.id, style: 'color', description: label, model: 'mock' } };
+    });
+    return { id, state: running ? 'working' : 'complete', tiles };
+  };
+  await page.route('**/api/boards/propose', route => {
+    id = route.request().postDataJSON().preparationId;
+    return route.fulfill({ json: { ...proposal, preparation: batch() } });
+  });
+  await page.route('**/api/pictures/batches/*', route => route.fulfill({ json: batch() }));
+  await page.route('**/api/pictures/batches/*/cancel', route => {
+    cancelled.push(id);
+    return route.fulfill({ json: { ...batch(), state: 'cancelled' } });
+  });
+  return { jobs, cancelled, ready, images };
+}
+test.beforeEach(async ({ page }) => { await openExistingLibrary(page); });
 
 test('shows queue and word progress, then fills cards independently before saving one Undo step', async ({ page }) => {
   const { images } = await mockPictures(page);
@@ -121,13 +148,11 @@ test('fades an existing picture behind a centered replacement overlay and restor
 });
 
 test('a complete emoji board is ready to save without suggesting AI illustrations', async ({ page }) => {
-  const { jobs } = await mockPictures(page);
   const proposal = draft();
   const animals = ['Cow', 'Sheep', 'Horse', 'Pig', 'Chicken', 'Goat'];
   proposal.proposal.title = 'Farm animals';
   proposal.proposal.tiles = proposal.proposal.tiles.map((tile, index) => ({ ...tile, label: animals[index], speech: animals[index], emoji: ['🐄', '🐑', '🐎', '🐖', '🐔', '🐐'][index] }));
-  await page.route('**/api/boards/propose', route => route.fulfill({ json: proposal }));
-  await page.route('**/api/pictures/analyze', route => { const input = route.request().postDataJSON(); return route.fulfill({ json: { tiles: input.tiles.map((tile: any) => ({ id: tile.id, emoji: tile.emoji, concept: { description: tile.label, features: [], searchTerms: [tile.label], emojiAccurate: true } })) } }); });
+  const { jobs } = await prepareDraft(page, proposal);
   await page.getByRole('button', { name: 'New board', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Six farm animals');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
@@ -140,17 +165,15 @@ test('a complete emoji board is ready to save without suggesting AI illustration
 });
 
 test('Automatic fills gaps and explicit picture restyling stages changes with cancel and apply', async ({ page }) => {
-  const { jobs } = await mockPictures(page);
   const proposal = draft();
   proposal.proposal.tiles = proposal.proposal.tiles.slice(0, 3).map((tile, index) => ({ ...tile, label: ['Cow', 'Sheep', 'Excavator'][index], speech: ['Cow', 'Sheep', 'Excavator'][index], emoji: ['🐄', '🐑', '🚜'][index] }));
-  await page.route('**/api/boards/propose', route => route.fulfill({ json: proposal }));
-  await page.route('**/api/pictures/analyze', route => { const input = route.request().postDataJSON(); return route.fulfill({ json: { tiles: input.tiles.map((tile: any) => ({ id: tile.id, emoji: tile.emoji || '🚜', concept: { description: tile.label, features: [], searchTerms: [tile.label], emojiAccurate: tile.label !== 'Excavator' } })) } }); });
+  const { jobs } = await prepareDraft(page, proposal);
   await page.getByRole('button', { name: 'New board', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Cow, sheep, and excavator');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(1);
   await expect(page.getByTestId('ai-working')).toHaveCount(0);
-  expect(jobs.map(job => job.concept.description)).toEqual(['Excavator']);
+  expect(jobs).toHaveLength(0);
   const restyle = async () => {
     await openBoardPictures(page);
     await page.getByRole('button', { name: 'Picture source: Automatic', exact: true }).click();
@@ -164,40 +187,39 @@ test('Automatic fills gaps and explicit picture restyling stages changes with ca
   await restyle();
   await page.getByRole('button', { name: 'Apply pictures', exact: true }).click();
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(3);
-  expect(jobs.slice(1).every(job => job.mode === 'generated')).toBe(true);
+  expect(jobs.length).toBeGreaterThan(0);
+  expect(jobs.every(job => job.mode === 'generated')).toBe(true);
   expect((await library(page)).boards).toHaveLength(4);
   await waitForAiTurn(page);
   expect((await library(page)).boards.at(-1).picturePolicy.mode).toBe('generated');
 });
 
 test('construction pictures are generated, saved automatically offline, and retained in later text edits', async ({ page, context }) => {
-  const { jobs } = await mockPictures(page);
-  await page.route('**/api/boards/propose', route => route.fulfill({ json: draft() }));
+  const { jobs } = await prepareDraft(page);
   await page.getByRole('button', { name: 'New board', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Six construction vehicles, with clear pictures.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
 
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(6);
   await waitForAiTurn(page);
-  expect(jobs).toHaveLength(6); expect(jobs.every(job => job.allowGeneration)).toBe(true);
+  expect(jobs).toHaveLength(0);
   expect((await library(page)).boards.some((board: any) => board.title === 'Construction vehicles')).toBe(true);
   await expect.poll(async () => (await library(page)).boards.at(-1).tiles.filter((tile: any) => tile.illustration.kind === 'generated').length).toBe(6);
   await page.reload();
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(6);
-  expect(jobs).toHaveLength(6);
+  expect(jobs).toHaveLength(0);
   await mkdir('artifacts/screenshots', { recursive: true });
   await page.screenshot({ path: 'artifacts/screenshots/pictures-draft.png' });
   await waitForAiTurn(page);
   const stored = (await library(page)).boards.at(-1);
   expect(new Set(stored.tiles.map((tile: any) => tile.illustration.assetId)).size).toBe(6);
-  expect((await library(page)).settings.autoImages).not.toBe(true);
   await page.unroute('**/api/boards/propose');
-  await page.route('**/api/boards/propose', route => route.fulfill({ json: { boardId: stored.id, baseRevision: stored.revision, proposal: { ...draft().proposal, title: 'Our vehicles', tiles: stored.tiles.map((tile: any) => ({ existingId: tile.id, label: tile.label, speech: tile.speech, language: tile.language, color: tile.color, emoji: '' })) } } }));
+  await page.route('**/api/boards/propose', route => route.fulfill({ json: { boardId: stored.id, baseRevision: stored.revision, preparation: { id: route.request().postDataJSON().preparationId, state: 'complete', tiles: stored.tiles.map((_: unknown, index: number) => ({ index, state: 'ready' })) }, proposal: { ...draft().proposal, title: 'Our vehicles', tiles: stored.tiles.map((tile: any) => ({ existingId: tile.id, label: tile.label, speech: tile.speech, language: tile.language, color: tile.color, emoji: '' })) } } }));
 
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Rename the board only.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await waitForAiTurn(page);
-  expect(jobs).toHaveLength(6);
+  expect(jobs).toHaveLength(0);
   expect((await library(page)).boards.at(-1).tiles.map((tile: any) => tile.illustration)).toEqual(stored.tiles.map((tile: any) => tile.illustration));
   await page.getByRole('button', { name: 'Accept', exact: true }).click();
   await expect(page.getByTestId('card-picture')).toHaveCount(6);
@@ -206,17 +228,17 @@ test('construction pictures are generated, saved automatically offline, and reta
 });
 
 test('stopping picture jobs saves the usable board without a separate acceptance step', async ({ page }) => {
-  const { jobs, cancelled, ready } = await mockPictures(page, true);
-  await page.route('**/api/boards/propose', route => route.fulfill({ json: draft() }));
+  const { jobs, cancelled, ready } = await prepareDraft(page, draft(), 'pending');
   await page.getByRole('button', { name: 'New board', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Construction vehicles');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  await expect.poll(() => jobs.length).toBe(2);
+  await expect(page.getByTestId('picture-active-animation')).toHaveCount(2);
   ready.add(labels[1]);
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(1);
-  await expect.poll(() => jobs.length).toBe(3);
+  await expect(page.getByTestId('editor-preview').getByText('Queued', { exact: true })).toHaveCount(3);
   await page.getByRole('button', { name: 'Stop request', exact: true }).click();
-  await expect.poll(() => cancelled.length).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => cancelled.length).toBe(1);
+  expect(jobs).toHaveLength(0);
   await expect(page.getByTestId('picture-active-animation')).toHaveCount(0);
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(1);
   await waitForAiTurn(page);
@@ -316,15 +338,13 @@ test('card source choices show their inherited value and can return to following
 
 test('full-page canvas streams finished pictures, distinguishes active and queued work, and keeps settings accessible', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const { jobs, ready } = await mockPictures(page, true);
-  await page.route('**/api/boards/propose', route => route.fulfill({ json: draft() }));
+  const { jobs, ready } = await prepareDraft(page, draft(), 'pending');
   await page.getByRole('button', { name: 'New board', exact: true }).click();
   await expect(page).toHaveURL(/#boards\/new$/);
   await expect(page.getByTestId('modal-backdrop')).toHaveCount(0);
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Six construction vehicles');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
 
-  await expect.poll(() => jobs.length).toBe(2);
   await expect(page.getByTestId('picture-active-animation')).toHaveCount(2);
   await expect(page.getByTestId('editor-preview').getByText('Queued', { exact: true })).toHaveCount(4);
   await expect(page.getByRole('button', { name: 'Board settings', exact: true })).toBeEnabled();
@@ -350,8 +370,8 @@ test('full-page canvas streams finished pictures, distinguishes active and queue
   ready.add(labels[1]);
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Edit tile Concrete truck, suggested change', exact: true }).getByTestId('picture-work-status')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Edit tile Dump truck, suggested change', exact: true })).toContainText('Improving picture');
-  await expect.poll(() => jobs.length).toBe(3);
+  await expect(page.getByRole('button', { name: 'Edit tile Dump truck, suggested change', exact: true })).toContainText('Generating illustration');
+  await expect(page.getByTestId('editor-preview').getByText('Queued', { exact: true })).toHaveCount(3);
   expect((await library(page)).boards.some((board: any) => board.title === 'Construction vehicles')).toBe(false);
   await expect(page.getByRole('button', { name: 'Keep changes', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Stop request', exact: true }).click();
@@ -363,22 +383,20 @@ test('full-page canvas streams finished pictures, distinguishes active and queue
   await page.getByRole('button', { name: 'Apply pictures', exact: true }).click();
   await expect(page.getByTestId('editor-preview').getByTestId('card-picture')).toHaveCount(0);
   await expect(page.getByTestId('picture-active-animation')).toHaveCount(0);
-  expect(jobs).toHaveLength(3);
+  expect(jobs).toHaveLength(0);
   await page.goBack();
   await expect(page.getByRole('button', { name: /^(New board|Resume draft)$/ })).toBeVisible();
 });
 
 test('missing library and disabled server generation keep a usable emoji board with one summary', async ({ page, context }) => {
-  const { jobs } = await mockPictures(page);
-  await page.route('**/api/pictures/jobs', route => { const input = route.request().postDataJSON(); jobs.push(input); return route.fulfill({ json: { id: input.requestId, draftId: input.draftId, tileId: input.tileId, state: 'complete', result: { kind: 'unresolved', reason: 'No clear library match. Enable AI pictures.' } } }); });
-  await page.route('**/api/boards/propose', route => route.fulfill({ json: draft() }));
+  await prepareDraft(page, draft(), 'fallback');
   await page.getByRole('button', { name: 'New board', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message to AI', exact: true }).fill('Construction vehicles');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
 
   await waitForAiTurn(page);
   await expect(page.getByTestId('picture-summary')).toHaveCount(1);
-  await expect(page.getByTestId('picture-summary')).toContainText('closest emoji for 6 cards');
+  await expect(page.getByTestId('picture-summary')).toContainText('Some cards still use fallback pictures');
   await expect(page.getByText(/Enable AI pictures|Needs a picture|No clear library match/)).toHaveCount(0);
   await waitForAiTurn(page);
   expect((await library(page)).boards.at(-1).tiles.every((tile: any) => tile.illustration.kind === 'emoji')).toBe(true);
@@ -391,9 +409,8 @@ test('missing library and disabled server generation keep a usable emoji board w
   for (const label of labels) await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
 });
 
-for (const [mode, label] of [['library', 'Library only'], ['emoji', 'Emoji only']] as const) test(`board choices retain inherited ${label} and explicit overrides after default migration`, async ({ page }) => {
+for (const [mode, label] of [['library', 'Library only'], ['emoji', 'Emoji only']] as const) test(`cards inherit ${label} until explicitly overridden`, async ({ page }) => {
   const value = await library(page);
-  value.settings.pictureDefaults = { ...policy, mode: 'generated' };
   value.boards[0].picturePolicy = { ...policy, mode };
   const seed = async () => {
     await page.evaluate(async value => {
@@ -419,7 +436,7 @@ for (const [mode, label] of [['library', 'Library only'], ['emoji', 'Emoji only'
 });
 
 for (const action of ['close', 'stop', 'apply'] as const) test(`saved tile edits survive automatic picture ${action}`, async ({ page }) => {
-  const value = await library(page); value.settings.aiConsent = true; value.settings.autoSpeech = false;
+  const value = await library(page); value.settings.aiConsent = true;
   await page.evaluate(async value => { const db = await new Promise<IDBDatabase>(resolve => { const request = indexedDB.open('little-say'); request.onsuccess = () => resolve(request.result); }); await new Promise<void>(resolve => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(value, 'library'); tx.oncomplete = () => resolve(); }); db.close(); }, value);
   await page.reload();
   const { jobs, cancelled } = await mockPictures(page, action !== 'apply');

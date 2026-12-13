@@ -72,6 +72,6 @@ export function Dashboard({ library, audio, aiActivity, sync, onOpen, onPlay, on
         <Button icon={Plus} onPress={onCompose}>{createLabel}</Button>
       </View>
     </View>}
-    {menuBoard && <BoardMenu key={menuBoard.id} board={menuBoard} settings={library.settings} audio={audio} onDelete={() => { onDelete(menuBoard.id); setMenuId(null); }} onClose={() => setMenuId(null)} />}
+    {menuBoard && <BoardMenu key={menuBoard.id} board={menuBoard} audio={audio} onDelete={() => { onDelete(menuBoard.id); setMenuId(null); }} onClose={() => setMenuId(null)} />}
   </View>;
 }

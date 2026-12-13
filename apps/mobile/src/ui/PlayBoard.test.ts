@@ -1,4 +1,4 @@
-/** @file Verifies Android Back respects player locks and zero insets, stopping speech on exit and cleaning up delayed navigation. */
+/** @file Tests playback, lock gestures, and return to editing with the shared speech queue. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -27,7 +27,7 @@ vi.mock('./screenFocus', () => ({ useScreenFocus: () => null }));
 const board: Board = { id: 'board', title: 'Farm', revision: 1, createdAt: '', updatedAt: '', tiles: [
   { id: 'cow', label: 'Cow', speech: 'Cow', language: 'en-US', color: 'sage', illustration: { kind: 'emoji', emoji: '🐄' } },
 ] };
-const settings: Settings = { backendUrl: '', voices: {}, activeBoardId: board.id, aiConsent: false, autoSpeech: true };
+const settings: Settings = { activeBoardId: board.id, aiConsent: false };
 const onEdit = vi.fn();
 let screen: ReactTestRenderer | undefined;
 let delayedMeasurement: (() => void) | undefined;

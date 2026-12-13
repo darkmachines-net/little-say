@@ -13,7 +13,7 @@ export function initialLanguageProfile(locale = 'en-US'): LanguageProfile {
 
 /** Start with the device locale and no boards. Account sign-in supplies starters or restores saved boards. */
 export function newLibrary(locale?: string): Library {
-  return { version: 2, boards: [], settings: { backendUrl: '', voices: {}, voiceSources: {}, autoSpeech: true, activeBoardId: null, aiConsent: false, languageProfile: initialLanguageProfile(locale) } };
+  return { version: 2, boards: [], settings: { activeBoardId: null, aiConsent: false, languageProfile: initialLanguageProfile(locale) } };
 }
 
 /**

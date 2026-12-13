@@ -1,4 +1,4 @@
-/** @file Searches licensed pictures and stages generated card replacements with explicit overrides and attribution. */
+/** @file Stages card overrides, color catalog selections and reviewed replacements against the board policy. */
 
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Text, View } from 'react-native';
@@ -20,7 +20,7 @@ export function CardPictures({ tile, board, settings, onConsent, onChange, onBus
   const current = useRef(tile); current.current = tile;
   useEffect(() => () => request.current?.abort(), []);
   const options = tile.pictureOptions ?? { locked: tile.illustration.kind === 'photo', instruction: '' };
-  const policy = board.picturePolicy ?? settings.pictureDefaults ?? defaultPicturePolicy;
+  const policy = board.picturePolicy ?? defaultPicturePolicy;
   const mode = options.mode ?? policy.mode;
   const updateOptions = (changes: Partial<typeof options>) => onChange({ ...tile, pictureOptions: { ...options, ...changes } });
   const work = async (operation: (controller: AbortController) => Promise<void>) => {
@@ -31,11 +31,11 @@ export function CardPictures({ tile, board, settings, onConsent, onChange, onBus
     finally { if (request.current === controller) { request.current = null; setBusy(false); onBusy(false); } }
   };
   const find = () => work(async controller => {
-    const entries = await searchLibraryPictures(settings.backendUrl, query, 'color', controller.signal); setResults(entries); setPreviews({});
+    const entries = await searchLibraryPictures(query, controller.signal); setResults(entries); setPreviews({});
     setMessage(entries.length ? 'Choose the picture that shows the exact meaning.' : 'No library matches. Try another description or generate a picture.');
     // Two downloads at a time avoid flooding the server while making manual search usable without AI.
     let next = 0;
-    const worker = async () => { while (next < entries.length && !controller.signal.aborted) { const entry = entries[next++]; try { const picture = await chooseLibraryPicture(settings.backendUrl, entry.id, controller.signal); if (!controller.signal.aborted) setPreviews(old => ({ ...old, [entry.id]: picture })); } catch { /* Missing sources remain unavailable, never substituted. */ } } };
+    const worker = async () => { while (next < entries.length && !controller.signal.aborted) { const entry = entries[next++]; try { const picture = await chooseLibraryPicture(entry.id, controller.signal); if (!controller.signal.aborted) setPreviews(old => ({ ...old, [entry.id]: picture })); } catch { /* Missing sources remain unavailable, never substituted. */ } } };
     await Promise.all([worker(), worker()]);
   });
   const generate = (regenerate: boolean) => work(async controller => {
@@ -43,7 +43,7 @@ export function CardPictures({ tile, board, settings, onConsent, onChange, onBus
     const snapshot = current.current;
     const candidate = { ...snapshot, pictureOptions: { ...options, locked: false } };
     const draft = { ...board, picturePolicy: policy, tiles: board.tiles.map(value => value.id === tile.id ? candidate : value) };
-    const result = await prepareBoardPictures(draft, { ...settings, aiConsent: true }, { signal: controller.signal, targetIds: new Set([tile.id]), replaceProtected: true, restyle: true, regenerate, progress: setMessage });
+    const result = await prepareBoardPictures(draft, { signal: controller.signal, targetIds: new Set([tile.id]), replaceProtected: true, restyle: true, regenerate, progress: setMessage });
     if (controller.signal.aborted || current.current !== snapshot) return;
     const replacement = result.board.tiles.find(value => value.id === tile.id)!;
     onChange({ ...replacement, pictureOptions: { ...replacement.pictureOptions, instruction: options.instruction, locked: true } });

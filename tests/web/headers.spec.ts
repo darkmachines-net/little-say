@@ -63,7 +63,7 @@ for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 844 }
       ] });
       Element.prototype.requestFullscreen = async () => {};
     });
-    await openExistingLibrary(page, { voiceSources: { 'en-US': 'device', 'ru-RU': 'device' } });
+    await openExistingLibrary(page);
     await mkdir('artifacts/screenshots/headers', { recursive: true });
     const dashboard = await headerGeometry(page);
     await page.screenshot({ path: `artifacts/screenshots/headers/home-${viewport.width}.png` });

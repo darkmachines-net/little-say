@@ -1,4 +1,4 @@
-/** @file Verifies account activity stops when hidden and drops a late response from another account. */
+/** @file Verifies visibility and account changes abort old activity requests and discard late responses. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -25,12 +25,12 @@ it('scopes live counts and aborts polling on account and visibility changes', as
   fetchActivity.mockResolvedValueOnce(first).mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; })).mockResolvedValue(second);
   let activity: ReturnType<typeof useAiActivity>;
   function Harness({ account, visible }: { account: string; visible: boolean }) {
-    activity = useAiActivity('https://app.example', account, visible); return null;
+    activity = useAiActivity(account, visible); return null;
   }
   await act(async () => { screen = create(React.createElement(Harness, { account: 'first', visible: true })); });
   expect(activity).toEqual(first);
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  const staleSignal: AbortSignal = fetchActivity.mock.calls[1][3];
+  const staleSignal: AbortSignal = fetchActivity.mock.calls[1][1].signal;
   expect(staleSignal.aborted).toBe(false);
   await act(async () => screen!.update(React.createElement(Harness, { account: 'second', visible: true })));
   expect(staleSignal.aborted).toBe(true);
