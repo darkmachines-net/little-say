@@ -1,4 +1,4 @@
-/** @file Edits card words and pictures and explains photo backup and AI speech before use. */
+/** @file Stages tile words, translations, pictures and cached speech previews in a single editor. */
 
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
@@ -18,10 +18,10 @@ import { EditingLanguages } from './EditingLanguages';
 
 /**
  * Stage card edits and previews in a dialog, exposing save, reorder, duplicate, delete, and
- * per-language audio actions through the supplied callbacks. A scoped AI handoff validates and saves
+ * per-language audio actions. Language selection stays local to this editor. A scoped AI handoff validates and saves
  * the current card before returning to the shared composer.
  */
-export function TileEditor({ tile, board, playLanguages = [], editingLanguage = null, onEditingLanguage, onStopPreview, settings, audio, onConsent, canDelete, canDuplicate, onSave, onAskAi, onDelete, onDuplicate, onClose, onPreview, position, tileCount, onMove }: { tile: Tile; board: Board; playLanguages?: string[]; editingLanguage?: string | null; onEditingLanguage?: (language: string | null) => void; onStopPreview: () => void; settings: Settings; audio: SpeechLibrary; onConsent: () => Promise<void>; canDelete: boolean; canDuplicate: boolean; onSave: (tile: Tile) => void;
+export function TileEditor({ tile, board, playLanguages = [], editingLanguage = null, onStopPreview, settings, audio, onConsent, canDelete, canDuplicate, onSave, onAskAi, onDelete, onDuplicate, onClose, onPreview, position, tileCount, onMove }: { tile: Tile; board: Board; playLanguages?: string[]; editingLanguage?: string | null; onStopPreview: () => void; settings: Settings; audio: SpeechLibrary; onConsent: () => Promise<void>; canDelete: boolean; canDuplicate: boolean; onSave: (tile: Tile) => void;
   /** Save validated card edits before focusing AI on this card in the shared workspace. */
   onAskAi?: (tile: Tile) => void;
   onDelete: () => void; onDuplicate: (tile: Tile) => void; onClose: () => void; onPreview: (tile: Tile) => void; position?: number; tileCount?: number; onMove?: (offset: number) => void }) {
@@ -43,7 +43,7 @@ export function TileEditor({ tile, board, playLanguages = [], editingLanguage = 
   const { width } = useWindowDimensions();
   useEffect(() => () => { operation.current++; voiceOperation.current++; stopPreview.current(); }, []);
   const update = (value: Partial<Tile>) => { voiceOperation.current++; onStopPreview(); setError(''); setDraft(current => ({ ...current, ...value })); };
-  const selectLanguage = (language: string | null) => { voiceOperation.current++; onStopPreview(); setAudioLanguage(language); onEditingLanguage?.(language); setError(''); };
+  const selectLanguage = (language: string | null) => { voiceOperation.current++; onStopPreview(); setAudioLanguage(language); setError(''); };
   const validLanguage = languageSchema.safeParse(draft.language).success;
   const validated = tileSchema.safeParse(draft);
   const target = draft.languageMode === 'board' && validLanguage && audioLanguage && canonicalLanguage(audioLanguage) !== canonicalLanguage(draft.language) && playLanguages.some(tag => canonicalLanguage(tag) === canonicalLanguage(audioLanguage)) ? audioLanguage : null;
