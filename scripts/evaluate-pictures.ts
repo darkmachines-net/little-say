@@ -1,5 +1,6 @@
-/** @file Runs opt-in color artwork evaluation with the same resolver used by workers and writes a local comparison sheet. */
+/** @file Evaluates the shared color artwork cases with the worker resolver and writes a local comparison sheet. */
 
+import { animals as animalLabels, vehicles, animalEmoji, vehicleEmoji } from './board-lab/scenarios';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -28,8 +29,8 @@ const style = 'color';
 const directory = resolve('artifacts/picture-evaluation', animals ? 'animals' : style);
 await mkdir(directory, { recursive: true });
 const jobs = new PictureJobs(resolve('.cache/picture-evaluation'), provider, generate);
-const labels = animals ? ['Cow', 'Sheep', 'Horse', 'Rabbit', 'Chicken', 'Duck'] : ['Dump truck', 'Concrete truck', 'Excavator', 'Bulldozer', 'Crane truck', 'Road roller'];
-const emojis = animals ? ['🐄', '🐑', '🐎', '🐇', '🐓', '🦆'] : ['🚚', '🚚', '🚜', '🚜', '🏗️', '🚜'];
+const labels = animals ? animalLabels : vehicles;
+const emojis = animals ? animalEmoji : vehicleEmoji;
 const library = [];
 // Use the live chicken symbol; the library's exact "chicken" name refers to prepared food.
 if (animals) for (const [index, id] of ['mulberry-806', 'mulberry-2538', 'mulberry-1682', 'mulberry-2351', 'mulberry-463', 'mulberry-981'].entries()) {

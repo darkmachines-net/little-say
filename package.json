@@ -26,6 +26,7 @@
     "build": "npm run build -w @little-say/server && npm run build:web -w @little-say/app",
     "start": "npm run start -w @little-say/server",
     "check": "npm run lint && npm run test:release && npm run typecheck && npm test && npm run build",
+    "eval:boards": "tsx scripts/board-lab/evaluate.ts",
     "eval:ai": "tsx scripts/evaluate-ai.ts",
     "pictures:seeds": "tsx scripts/prepare-picture-seeds.ts",
     "speech:starters": "tsx scripts/prepare-starter-audio.ts",
