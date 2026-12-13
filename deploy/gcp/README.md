@@ -65,6 +65,15 @@ Keep `gcp-production` restricted to `master`, with no required reviewers or wait
 
 Release verifies the confirmed image digest, migrates, verifies worker/API readiness, and then publishes Firebase Hosting pinned to the API revision. Native submission and OTA publication depend on success. Confirmed operations are reused on retries; failures still permit a fresh release. Additive schemas support rolling revisions and older clients. There is no automatic database rollback. Terraform ignores image/traffic changes made by the release toolkit; subsequent infrastructure edits must preserve the deployed image. Revision names remain unset in Terraform so configuration updates receive a fresh immutable revision. After a tagged release, a plan can clear the release-supplied template revision name; this preserves the deployed image and traffic and must not be suppressed with `ignore_changes`, which would reuse an immutable revision name and reject configuration changes.
 
+## Readiness alerts
+
+Cloud Monitoring checks `https://littlesay.app/api/ready` every minute with certificate verification.
+At least two checker locations must report failures for three minutes before an alert opens.
+For isolated failures, inspect `log_id("monitoring.googleapis.com/uptime_checks")` in Logs Explorer, including when no request reached Cloud Run.
+
+To test the policy without cloud credentials, use Terraform 1.7+ (CI uses 1.13.5) in a clean checkout.
+Run `terraform -chdir=deploy/gcp init -backend=false -lockfile=readonly` followed by `terraform -chdir=deploy/gcp test`.
+
 ## Recovery and acceptance
 
 SQL keeps daily backups and seven days of point-in-time recovery. To rehearse recovery, clone `little-say-postgres` to a distinct recovery instance at a selected timestamp using Cloud SQL's clone/PITR operation, keep public authorized networks empty, and attach only a temporary validation identity. Run schema/read-only fixture checks on the clone. Never restore over the production instance during a rehearsal. Record the recovered timestamp and validation in ignored `artifacts/`, then explicitly remove only the recovery resources when finished.
