@@ -1,4 +1,4 @@
-/** @file Defines picture source choices, color asset provenance, standalone picture requests and board-wide source selection. */
+/** @file Defines picture sources, provenance and shared comparisons of emoji and distinguishing visual features. */
 
 import { z } from 'zod';
 
@@ -44,11 +44,17 @@ export const pictureBatchSchema = z.object({
 });
 export type PictureBatch = z.infer<typeof pictureBatchSchema>;
 
-/** Normalize presentation selectors so visually identical emoji are compared together. */
-function normalizedEmoji(value: string): string { return value.replace(/[\uFE0E\uFE0F]/g, '').normalize('NFC'); }
+/** Ignore text and emoji presentation selectors for comparison while preserving modifiers and joined sequences. */
+export function normalizedEmoji(value: string): string { return value.replace(/[\uFE0E\uFE0F]/g, '').normalize('NFC'); }
+
+/** Compare the subject and its visual qualifiers independently of case, feature order and search synonyms. */
+export function pictureMeaning(concept: PictureConcept): string {
+  const normalize = (text: string) => text.normalize('NFC').trim().toLowerCase();
+  return JSON.stringify([normalize(concept.description), concept.features.map(normalize).sort()]);
+}
 
 /** Select unprotected cards for illustration. Automatic mode fills only gaps. */
 export function pictureTargets(tiles: { id: string; emoji: string; concept: PictureConcept; locked: boolean; mode?: PicturePolicy['mode'] }[], policy: PicturePolicy): Set<string> {
-  const weak = new Set(tiles.filter(tile => !tile.concept.emojiAccurate || tiles.some(other => other.id !== tile.id && normalizedEmoji(other.emoji) === normalizedEmoji(tile.emoji) && other.concept.description.toLowerCase() !== tile.concept.description.toLowerCase())).map(tile => tile.id));
+  const weak = new Set(tiles.filter(tile => !tile.concept.emojiAccurate || tiles.some(other => other.id !== tile.id && normalizedEmoji(other.emoji) === normalizedEmoji(tile.emoji) && pictureMeaning(other.concept) !== pictureMeaning(tile.concept))).map(tile => tile.id));
   return new Set(tiles.filter(tile => !tile.locked && (tile.mode ?? policy.mode) !== 'emoji' && ((tile.mode ?? policy.mode) !== 'auto' || weak.has(tile.id))).map(tile => tile.id));
 }

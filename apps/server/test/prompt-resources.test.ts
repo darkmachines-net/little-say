@@ -1,7 +1,9 @@
-/** @file Checks server prompt whitespace, literal single-pass substitutions and invalid-resource errors. */
+/** @file Checks prompt validation, literal substitutions and catalog-independent product drafts. */
 
 import { expect, it } from 'vitest';
 import { loadPromptResource, loadPromptTemplate } from '../src/prompt-resources';
+import { genericConcepts } from '../src/generic-concepts';
+import { compilePrompts, productPrompts, promptDefaults } from '../src/prompts';
 
 it('preserves whitespace and treats replacement tokens, dollars, quotes and Unicode as literal data', () => {
   const { text } = loadPromptResource({ text: '\n {{first}} / {{second}} / {{first}} \n' }, ['text'], 'fixture');
@@ -19,4 +21,21 @@ it('fails clearly for missing or invalid resource text and missing or unexpected
   }
   const render = loadPromptTemplate('{{first}}', ['first'], 'fixture.text');
   expect(() => render({ first: undefined! })).toThrow('Missing prompt value: fixture.text.first');
+});
+
+it('keeps the artwork inventory out of both product formats and supports explicit vocabulary experiments', () => {
+  const vocabulary = genericConcepts.map(item => item.id).join(', ');
+  const custom = structuredClone(promptDefaults);
+  custom.preparation.compact = 'Optional lookup {{concepts}}';
+  custom.preparation.concepts = 'Example lookup {{concepts}}';
+  const experiment = compilePrompts(custom);
+  for (const format of ['compact', 'full'] as const) {
+    expect(productPrompts.draftInstructions(format)).not.toContain(vocabulary);
+    expect(experiment.draftInstructions(format)).toContain('lookup ' + vocabulary);
+  }
+  for (const key of ['compact', 'concepts'] as const) {
+    const invalid = structuredClone(promptDefaults);
+    invalid.preparation[key] = '{{unexpected}}';
+    expect(() => compilePrompts(invalid)).toThrow('Invalid prompt fields: server/preparation.' + key);
+  }
 });

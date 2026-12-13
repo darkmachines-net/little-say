@@ -14,7 +14,9 @@ Use the [development launcher](../../scripts/README.md) for the complete local s
 | `AAC_OPENAI_KEY` / `OPENAI_API_KEY` | Local and self-hosted key settings, in priority order. Used when federation settings are absent. |
 | `AAC_AI_FIXTURES=true` | Explicit local synthetic responses; forbidden in production |
 | `AAC_AI_ENABLED=false` | Operator kill switch for API admission and worker claims |
-| `OPENAI_BOARD_MODEL` / `OPENAI_REASONING_EFFORT` | `gpt-6.1-sol` / `low` |
+| `OPENAI_DRAFT_MODEL` / `OPENAI_DRAFT_REASONING_EFFORT` | Initial preparation defaults to `gpt-6-luna` / `low` |
+| `OPENAI_BOARD_MODEL` / `OPENAI_REASONING_EFFORT` | Refinements, translations, picture analysis and review default to `gpt-6-luna` / `low` |
+| `OPENAI_PICTURE_MATCH_MODEL` / `OPENAI_PICTURE_MATCH_REASONING_EFFORT` | Picture selection and generated-image validation default to `gpt-6-luna` / `low` |
 | `OPENAI_SPEECH_MODEL` / `OPENAI_SPEECH_VOICE` | `gpt-realtime-2.1-mini` / `marin` |
 | `OPENAI_IMAGE_MODEL`, `AAC_IMAGE_GENERATION` | [Picture provider settings](src/pictures/README.md) |
 | `MEDIA_DIRECTORY` / `MEDIA_BUCKET` | Local disk / private GCS objects; metadata stays in PostgreSQL |
@@ -24,6 +26,12 @@ Use the [development launcher](../../scripts/README.md) for the complete local s
 | `FIREBASE_*`, `PG*` | Required [identity](src/accounts/README.md) and [database](migrations/README.md) settings |
 
 The standalone entry loads root/working-directory `.env` files. Production rejects emulator and fixture settings. Server secrets never belong in `EXPO_PUBLIC_*`, bundles, responses or logs. `src/openai-auth.ts` shares an in-memory token source across board, picture, and Realtime speech requests. Local Firebase emulation needs no credentials.
+
+New prepared boards use a [compact provider response](src/compact-board.ts). The server sends the ordered language defaults once in `defaultsUnlessOverridden`, with the primary language first. Explicit language requests take precedence. Each switching card must supply exactly one variant per board language. The server puts the primary label and speech first and keeps the other variants as translations. Fixed voices retain their assigned language. The server validates the expanded board before publishing it.
+
+A saved board, conversation draft or nonempty history selects the full response format, including answers to clarification questions. These requests retain the original language profile. An empty history with no draft still starts a new board. Both response formats require a nonempty explanation and enforce the same length limit as the core validator. Invalid replies fail the request without an automatic retry or model escalation. Client-facing board schemas retain their existing shapes.
+
+Both response formats use the same [picture selection and reuse rules](src/pictures/README.md#board-pictures).
 
 ## Processing and retention
 

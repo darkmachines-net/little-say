@@ -1,4 +1,4 @@
-/** @file Verifies picture selection, cache integrity, consent gates, catalog safety, provider deadlines and cancellation. */
+/** @file Verifies scoped picture selection, cancellation, image validation, catalog safety and provider deadlines. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -112,7 +112,9 @@ describe('selection cancellation', () => {
         release.push(stop);
         init.signal!.addEventListener('abort', () => { aborts[index] = true; stop(); });
       });
-      return Promise.resolve(new Response(JSON.stringify({ id: 'response', status: 'completed', output: [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: JSON.stringify({ id: mode === 'auto' ? entry.id : 'generated' }), annotations: [] }] }] }), { headers: { 'Content-Type': 'application/json' } }));
+      const first = JSON.parse(JSON.parse(init.body as string).input[1].content[1].text);
+      expect(first.id).toBe('1-1');
+      return Promise.resolve(new Response(JSON.stringify({ id: 'response', status: 'completed', output: [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: JSON.stringify({ id: first.id }), annotations: [] }] }] }), { headers: { 'Content-Type': 'application/json' } }));
     }));
     const real = openAIPictureProvider({ OPENAI_API_KEY: 'test-key' })!;
     const { jobs, provider, png } = await service({ select: real.select });

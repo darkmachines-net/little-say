@@ -1,4 +1,4 @@
-/** @file Checks source selection, protected pictures, ambiguous emoji and saved artwork. */
+/** @file Checks picture source selection, protection and emoji conflicts across meanings and visual features. */
 
 import { describe, expect, it } from 'vitest';
 import { applyProposal, boardContext, migrateLibrary } from './schema';
@@ -16,6 +16,12 @@ describe('picture selection policy', () => {
     expect(pictureTargets([tile('a', '🚜', 'road roller', false)], defaultPicturePolicy).has('a')).toBe(true);
     expect(pictureTargets([tile('a', '🐄', 'cow'), tile('b', '🐄', 'cow')], defaultPicturePolicy).size).toBe(0);
     expect(pictureTargets([tile('a', '✈️', 'jet'), tile('b', '✈', 'glider')], defaultPicturePolicy).size).toBe(2);
+    const dogs = [tile('a', '🐕', 'Dog'), tile('b', '🐕', 'dog')];
+    dogs[0].concept.features = ['spots', 'Short ears'];
+    dogs[1].concept.features = ['short ears', 'spots'];
+    expect(pictureTargets(dogs, defaultPicturePolicy).size).toBe(0);
+    dogs[1].concept.features = ['long ears', 'spots'];
+    expect(pictureTargets(dogs, defaultPicturePolicy).size).toBe(2);
   });
   it('keeps protected and emoji-only cards and supports mixed pictures', () => {
     const cards = [tile('a', '🐄', 'cow'), tile('b', '🚜', 'excavator', false), { ...tile('c', '🚜', 'bulldozer', false), locked: true }];

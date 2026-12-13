@@ -1,4 +1,4 @@
-/** @file Verifies durable board previews, picture reuse and regeneration, cancellation, recovery and fair scheduling. */
+/** @file Tests preparation, explicit subject matching for templates, reviewed artwork, regeneration and cancellation. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -19,7 +19,12 @@ afterEach(async () => { vi.unstubAllGlobals(); for (const close of cleanups.spli
 const request = (prompt = 'Make six farm animal cards'): ProposalRequest => ({ preparationId: randomUUID(), prompt, board: null, picturePolicy: defaultPicturePolicy });
 const draft = (names = ['cow', 'sheep', 'horse', 'rabbit', 'chicken animal', 'duck']): GeneratedBoard => ({ title: 'Our animals', explanation: 'Here is your board.', needsClarification: false, picturePolicy: defaultPicturePolicy, playLanguages: ['en-US'], tiles: names.map(name => {
   const item = genericConcepts.find(value => value.id === name)!;
-  return { existingId: null, label: name === 'chicken animal' ? 'Chicken' : name, speech: name === 'chicken animal' ? 'Chicken' : name, language: 'en-US', languageMode: 'fixed', translations: [], emoji: item.emoji, color: 'sage', pictureConcept: { ...canonicalPictureConcept(item), features: [] }, pictureOptions: { instruction: '', locked: false } };
+  const label = item.labels?.en?.[0] ?? name;
+  return {
+    existingId: null, label, speech: label, language: 'en-US', languageMode: 'fixed', translations: [],
+    emoji: '💬', color: 'sage', pictureConcept: { ...canonicalPictureConcept(item), features: [] },
+    pictureOptions: { instruction: '', locked: false },
+  };
 }) });
 async function setup(board = draft(), overrides: Partial<PictureProvider> = {}, generation = true, metric?: (event: PreparationMetric) => void) {
   const root = await mkdtemp(join(tmpdir(), 'little-say-preparation-'));
@@ -127,19 +132,120 @@ describe('fast preparation', () => {
     expect(new Set(result.pictures!.map(tile => 'assetId' in tile.illustration ? tile.illustration.assetId : '')).size).toBe(6);
     expect(picturesProvider.generate).not.toHaveBeenCalled(); expect(globalThis.fetch).not.toHaveBeenCalled();
   });
-  it('does not apply exact templates to extra constraints or changed language profiles', async () => {
+  it('does not supply an unrelated board for a shared category word, extra constraints or a changed profile', async () => {
     const { preparation, provider, content } = await setup();
     await preparation.propose(request());
     expect(await content.exact({ ...request(), languageProfile: { defaultLanguage: 'fr-FR', languages: ['fr-FR'] } })).toBeUndefined();
     await preparation.propose(request('Make six farm animal cards and include a goat'));
     expect(provider.prepare).toHaveBeenCalledTimes(2);
-    expect(provider.prepare.mock.calls[1][1]).toHaveLength(1);
+    expect(provider.prepare.mock.calls[1][1]).toEqual([]);
   });
-  it('preserves sense distinctions and shares pictures across labels and unrelated neighbors', async () => {
-    const { preparation } = await setup(draft(['chicken animal', 'chicken food', 'bat animal']));
-    const result = await preparation.propose(request('Make chicken animal chicken food bat animal cards'));
-    expect(new Set(result.pictures!.map(tile => 'assetId' in tile.illustration ? tile.illustration.assetId : '')).size).toBe(3);
-    expect(genericConcept({ description: 'baseball bat', features: [], searchTerms: ['bat'], emojiAccurate: false })).toBeUndefined();
+  it('limits examples to explicitly named subjects and ignores prior boards during follow-ups', async () => {
+    const { content } = await setup();
+    await content.remember(request('Make two cards for bed and chair'), draft(['bed', 'chair']));
+    await content.remember(request('Make two cards for bed and table'), draft(['bed', 'table']));
+    const input = request('Make 3 cards for chair, bed and cup');
+    const examples = await content.related(input);
+    expect(examples.map(board => board.tiles.map(tile => tile.label))).toEqual([['bed', 'chair']]);
+    expect(await content.related(request('Make a bed card'))).toEqual([]);
+    expect(await content.related({ ...input, conversation: { history: [{ prompt: 'Which ones?', reply: 'Please specify.' }], draft: null } })).toEqual([]);
+    expect(await content.related(request('Make chair and bed cards for Sophie'))).toEqual([]);
+  });
+  it('does not treat a word inside a longer action as another requested subject', async () => {
+    const { content } = await setup();
+    await content.remember(request('Make a toilet card'), draft(['toilet']));
+    expect(await content.related(request('Make a use toilet card'))).toEqual([]);
+    expect(await content.related(request('Make cards for use toilet and toilet'))).toHaveLength(1);
+  });
+  it('treats counts consistently in the closed vocabulary without conflating different requests', async () => {
+    const { content } = await setup();
+    const board = draft(['apple', 'pear']);
+    const words = request('Make two cards for apple and pear');
+    const digits = request('Make 2 cards for apple and pear');
+    await content.remember(words, board);
+    expect(await content.exact(words)).toBeDefined();
+    expect(await content.exact(digits)).toBeUndefined();
+    await content.remember(digits, board);
+    expect(await content.exact(digits)).toBeDefined();
+  });
+  it('bundles distinct animal, food and sports senses without guessing the meaning of an ambiguous word', async () => {
+    const board = draft(['chicken animal', 'chicken food', 'bat animal', 'baseball bat']);
+    const { preparation, picturesProvider } = await setup(board);
+    vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Offline'); }));
+    const result = await preparation.propose(request('Make pictures of live and cooked chicken, a flying bat and a baseball bat'));
+    expect(result.preparation!.state).toBe('complete');
+    expect(new Set(result.pictures!.map(tile => 'assetId' in tile.illustration ? tile.illustration.assetId : '')).size).toBe(4);
+    expect(picturesProvider.selectBatch).not.toHaveBeenCalled();
+    expect(picturesProvider.generate).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    const bat = board.tiles[3].pictureConcept!;
+    expect(genericConcept({ ...bat, description: 'bat' })).toBeUndefined();
+    expect(genericConcept({ ...bat, features: ['wooden'] })).toBeUndefined();
+    expect(genericConcept(bat, 'Make it blue')).toBeUndefined();
+  });
+  it('uses the same automatic decision outside the catalog and honors a requested emoji source', async () => {
+    const board = draft([]);
+    const concepts = [
+      ['compass', '🧭', true],
+      ['tuning fork', '🎵', false],
+      ['harmonica', '🎶', false],
+    ] as const;
+    board.tiles = concepts.map(([description, emoji, emojiAccurate]) => ({
+      existingId: null, label: description, speech: description, emoji, language: 'en-US', color: 'sky',
+      pictureConcept: { description, features: [], searchTerms: [description], emojiAccurate },
+    }));
+    board.tiles[2].pictureOptions = { mode: 'emoji', instruction: '', locked: false };
+    const { preparation, pictures, picturesProvider } = await setup(board);
+    vi.spyOn(pictures, 'library').mockRejectedValue(new Error('Offline'));
+    const result = await preparation.propose(request('Three unrelated cards'));
+    const batch = await finished(preparation, result.preparation!.id);
+    expect(batch.tiles.map(tile => tile.result?.kind)).toEqual([undefined, 'generated', undefined]);
+    expect(picturesProvider.generate).toHaveBeenCalledOnce();
+    expect(picturesProvider.generate).toHaveBeenCalledWith(expect.objectContaining({ description: 'tuning fork' }), expect.anything());
+  });
+  it('keeps every reviewed subject independent of the proposed emoji and of its localized labels', () => {
+    for (const item of genericConcepts) {
+      const concept = canonicalPictureConcept(item);
+      expect(concept.emojiAccurate).toBe(false);
+      for (const description of item.aliases) {
+        for (const emojiAccurate of [false, true])
+          expect(genericConcept({ ...concept, description, emojiAccurate })).toBe(item);
+      }
+      for (const label of Object.values(item.labels ?? {}).flat()) {
+        if (label) expect(genericConcept({ ...concept, description: label })).toBeUndefined();
+      }
+    }
+  });
+  it('preserves the actual symbol and assessment across template reloads without admitting arbitrary text', async () => {
+    const { root, content } = await setup();
+    const input = request('Make a cow card');
+    const board = draft(['cow']);
+    for (const emoji of ['Cow', '🐮Alice', '🐮🐮', '🐮\n', '🐮\u200D']) {
+      board.tiles[0].emoji = emoji;
+      await content.remember(input, board);
+      expect(await content.exact(input)).toBeUndefined();
+    }
+    for (const [emoji, emojiAccurate] of [['🐮', true], ['🐄', false]] as const) {
+      board.tiles[0].emoji = emoji;
+      board.tiles[0].pictureConcept!.emojiAccurate = emojiAccurate;
+      await content.remember(input, board);
+      const restored = new GenericContent(join(root, 'generic'));
+      expect((await restored.exact(input))?.board.tiles[0]).toMatchObject({ emoji, pictureConcept: { emojiAccurate } });
+    }
+  });
+  it('ignores legacy templates without discarding independently reviewed pictures', async () => {
+    const { root, preparation } = await setup(draft(['cow']));
+    const input = request('Make a cow card');
+    const result = await preparation.propose(input);
+    const directory = join(root, 'generic');
+    const path = join(directory, (await readdir(directory)).find(file => file.startsWith('template-'))!);
+    const template = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify({ ...template, version: 1 }));
+    const restored = new GenericContent(directory);
+    expect(await restored.exact(input)).toBeUndefined();
+    expect(await restored.related(input)).toEqual([]);
+    const item = genericConcept(result.proposal.tiles[0].pictureConcept!)!;
+    expect(await restored.picture(item)).toEqual(result.pictures![0].illustration);
   });
   it('requires an established sense for ambiguous words shared between languages', async () => {
     for (const description of ['chat', 'pain', 'pan']) expect(genericConcept({ description, features: [], searchTerms: [description], emojiAccurate: false })).toBeUndefined();
