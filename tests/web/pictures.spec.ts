@@ -1,6 +1,6 @@
-/** @file Verifies confirmed queue feedback, live picture stages, saved turns, play handoff, and offline fallbacks. */
+/** @file Browser tests verify confirmed queue feedback, live picture stages, saved turns, play handoff, and offline fallbacks. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { waitForAiTurn, openBoardPictures } from './boardEditor';
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';

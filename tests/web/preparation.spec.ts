@@ -1,6 +1,6 @@
-/** @file Verifies fallback previews and durable saving of downloaded pictures when generation is stopped. */
+/** @file Browser tests verify fallback previews and durable saving of downloaded pictures when generation is stopped. */
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { waitForAiTurn } from './boardEditor';
 import { openExistingLibrary } from './existingLibrary';
 import seeds from '../../apps/server/src/pictures/data/picture-seeds.json' with { type: 'json' };

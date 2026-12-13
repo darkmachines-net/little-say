@@ -1,6 +1,6 @@
-/** @file Exercises grouped Settings, language limits, About, Web Audio after media migration, offline links, and email-account entry navigation. */
+/** @file Browser tests exercise grouped Settings, language limits, About, Web Audio after media migration, offline links, and email-account entry navigation. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { openBoardLanguages } from './boardEditor';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';

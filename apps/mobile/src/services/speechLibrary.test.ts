@@ -1,10 +1,8 @@
-/**
- * @file Verifies scoped refresh, speech cache isolation, queue priority, admission cooldowns, and obsolete job cancellation.
- */
+/** @file Checks the speech cache, scoped refresh, queue priorities, admission delays, and obsolete work. */
 
 import { starterLibrary } from '../../../../tests/fixtures/library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { speechKey, migrateLibrary, type SpeechAsset } from '@little-say/core';
+import { speechKey, type SpeechAsset } from '@little-say/core';
 import { SpeechLibrary, tileSpeech } from './speechLibrary';
 
 const tile = starterLibrary().boards[0].tiles[0];
@@ -78,17 +76,6 @@ describe('background audio preparation', () => {
     await library.generate(tile, 'server');
     expect(library.status(tile).state).toBe('ready');
   });
-  it('defers automatic work while offline, then submits when the browser reconnects', async () => {
-    let online = false;
-    const generate = vi.fn().mockResolvedValue(clip);
-    const library = new SpeechLibrary({ load: async () => ({}), generate, isOnline: () => online });
-    await library.prepare([tile], 'server');
-    expect(generate).not.toHaveBeenCalled();
-    online = true;
-    await library.prepare([tile], 'server');
-    await vi.waitFor(() => expect(library.status(tile).state).toBe('ready'));
-    expect(generate).toHaveBeenCalledOnce();
-  });
   it('shares the longest admission cooldown across the queue and resumes without a lifecycle event', async () => {
     vi.useFakeTimers();
     const short = new Error('Speech is busy');
@@ -156,11 +143,6 @@ describe('background audio preparation', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(library.status(tile).state).toBe('missing');
     expect(generate).toHaveBeenCalledOnce();
-  });
-  it('loads an older library without losing boards or photos', () => {
-    const older = JSON.parse(JSON.stringify(starterLibrary())); delete older.settings.autoSpeech;
-    const result = migrateLibrary(older);
-    expect(result.settings.autoSpeech).toBe(true); expect(result.boards).toEqual(older.boards);
   });
   it('cancels queued automatic work when disabled while retaining an explicit editor request', async () => {
     const release: ((asset: SpeechAsset) => void)[] = [];

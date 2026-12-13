@@ -1,7 +1,7 @@
-/** @file Verifies picture job idempotency, costs/consent gates, cancellation, restart recovery, validation, catalog safety, provider deadlines, and selection capacity. */
+/** @file Checks durable picture results, idempotency, consent, cancellation, recovery, catalog safety, and provider limits. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -12,20 +12,33 @@ import { searchPictures, normalizePicture } from '../src/pictures/catalog';
 import { createServer } from '../src/app';
 import { type PictureJobRequest } from '@little-say/core';
 
-const directories: string[] = [];
-const services: PictureJobs[] = [];
-afterEach(async () => { services.splice(0).forEach(service => service.close()); await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true }))); });
+const services = new Map<PictureJobs, string>();
+afterEach(async () => {
+  const directories = new Set(services.values());
+  for (const jobs of services.keys()) jobs.close();
+  services.clear();
+  await Promise.all([...directories].map(directory => rm(directory, { recursive: true, force: true })));
+});
 const input = (): PictureJobRequest => ({ requestId: randomUUID(), draftId: 'revision-1', tileId: 'mixer', concept: { description: 'concrete mixer truck', features: ['truck-mounted mixing drum'], searchTerms: ['concrete mixer truck'], emojiAccurate: false }, style: 'color', mode: 'generated', allowGeneration: true, regenerate: false, neighbors: ['dump truck'] });
 async function service(overrides: Partial<PictureProvider> = {}, enabled = true, concurrency = 2) {
-  const directory = await mkdtemp(join(tmpdir(), 'little-say-pictures-')); directories.push(directory);
   const png = await sharp({ create: { width: 32, height: 32, channels: 4, background: '#ff7700' } }).png().toBuffer();
   const provider: PictureProvider = { model: 'test-model', analyze: vi.fn(), select: vi.fn(async () => 'generated'), generate: vi.fn(async () => png), review: vi.fn(async () => []), ...overrides };
-  const jobs = new PictureJobs(directory, provider, enabled, concurrency); services.push(jobs);
+  const directory = await mkdtemp(join(tmpdir(), 'little-say-pictures-'));
+  const jobs = new PictureJobs(directory, provider, enabled, concurrency); services.set(jobs, directory);
   // Validation-only API tests may finish before restore starts reading the cache; initialize before teardown can remove it.
   await jobs.status('none');
   return { jobs, provider, directory, png };
 }
-async function finished(jobs: PictureJobs, id: string) { await vi.waitFor(async () => expect(['complete', 'error', 'cancelled']).toContain((await jobs.status(id))?.state)); return (await jobs.status(id))!; }
+async function finished(jobs: PictureJobs, id: string) {
+  // Status changes before the final atomic rename. Wait for both so cleanup cannot race the write.
+  const file = join(services.get(jobs)!, `job-${id}.json`);
+  return vi.waitFor(async () => {
+    const job = await jobs.status(id);
+    expect(['complete', 'error', 'cancelled']).toContain(job?.state);
+    expect(JSON.parse(await readFile(file, 'utf8')).job).toEqual(job);
+    return job!;
+  }, { timeout: 5000 });
+}
 
 describe('durable picture jobs', () => {
   it('uses a suitable library match without generating an illustration', async () => {
@@ -75,9 +88,9 @@ describe('durable picture jobs', () => {
     expect((await jobs.status(requests[2].requestId))?.state).toBe('cancelled'); expect(generate).toHaveBeenCalledTimes(2);
   });
   it('marks interrupted jobs for explicit retry on restart without a provider call', async () => {
-    const { directory, provider, jobs } = await service(); await jobs.status('none');
+    const { directory, provider } = await service();
     const id = randomUUID(); await writeFile(join(directory, `job-${id}.json`), JSON.stringify({ fingerprint: 'test', job: { id, draftId: 'draft', tileId: 'tile', state: 'working' } }));
-    const restored = new PictureJobs(directory, provider, true); services.push(restored);
+    const restored = new PictureJobs(directory, provider, true); services.set(restored, directory);
     expect(await restored.status(id)).toMatchObject({ state: 'error', error: expect.stringContaining('interrupted') }); expect(provider.generate).not.toHaveBeenCalled();
   });
   it('honors cancellation that arrives before the original job POST', async () => {

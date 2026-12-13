@@ -1,9 +1,9 @@
 /**
- * @file Verifies board previews and Play buttons, responsive actions, creation/play ordering, dashboard return,
+ * @file Browser tests verify board previews and Play buttons, responsive actions, creation/play ordering, dashboard return,
  * persistent favorites, and duplication that records fresh use without changing the source board's history.
  */
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 import { mkdir } from 'node:fs/promises';
 import { openExistingLibrary } from './existingLibrary';
 

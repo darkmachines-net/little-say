@@ -1,5 +1,5 @@
-/** @file Verifies AI input and disclosure, manual controls, automatic turns, undo, save recovery and keyboard layouts. */
-import { expect, test, type Page, type Route } from '@playwright/test';
+/** @file Browser tests verify AI input and disclosure, manual controls, automatic turns, undo, save recovery and keyboard layouts. */
+import { expect, test, type Page, type Route } from './test';
 import { waitForAiTurn } from './boardEditor';
 import { mkdir } from 'node:fs/promises';
 import { openExistingLibrary } from './existingLibrary';

@@ -1,6 +1,6 @@
-/** @file Verifies lean public navigation and centered loading without available audio, account links, responsive layout, and installed-app entry. */
+/** @file Browser tests verify lean public navigation and centered loading without available audio, account links, responsive layout, and installed-app entry. */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from './test';
 
 test.beforeEach(async ({ page }) => {
   // Navigation must work without audio; real shared-cache playback belongs to trial.spec.ts.

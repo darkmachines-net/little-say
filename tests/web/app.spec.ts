@@ -1,9 +1,9 @@
 /**
- * @file Exercises cross-feature editing/play, toolbar settings, card limits, modal dismissal,
+ * @file Browser tests exercise cross-feature editing/play, toolbar settings, card limits, modal dismissal,
  * shared languages, automatic translations, Web Audio/device speech, and offline dashboard/save recovery.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { waitForAiTurn, openBoardLanguages } from './boardEditor';
 import { mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';

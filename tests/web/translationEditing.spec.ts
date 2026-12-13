@@ -1,6 +1,6 @@
-/** @file Verifies account-header return, a primary-language canvas, per-card drafts, shared languages, background translations, protected corrections, and Accept/play handoff. Includes unified Settings navigation. */
+/** @file Browser tests verify account-header return, a primary-language canvas, per-card drafts, shared languages, background translations, protected corrections, and Accept/play handoff. Includes unified Settings navigation. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { waitForAiTurn, openBoardLanguages } from './boardEditor';
 import { createHash } from 'node:crypto';
 import { tileSource } from '../../packages/core/src/schema';

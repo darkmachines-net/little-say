@@ -1,6 +1,6 @@
-/** @file Verifies early word previews, independent verified picture publication, honest readiness, source enforcement, and cancellation. */
+/** @file Verifies picture previews, batch and policy validation, independent downloads, fallbacks, and cancellation. */
 
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { type BoardProposal, defaultPicturePolicy } from '@little-say/core';
 import { starterLibrary } from '../../../../tests/fixtures/library';
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn(), speech: vi.fn() }));
@@ -12,6 +12,7 @@ const id = '10000000-0000-4000-8000-000000000001';
 const picture = { kind: 'generated' as const, assetId: 'a'.repeat(64), style: 'color' as const, description: 'cow', model: 'test' };
 const envelope = (): BoardProposal => ({ boardId: null, baseRevision: null, proposal: { title: 'Animals', explanation: 'Here are animals.', needsClarification: false, picturePolicy: defaultPicturePolicy, tiles: [{ existingId: null, label: 'Cow', speech: 'Cow', language: 'en-US', color: 'sage', emoji: '🐄', pictureConcept: { description: 'cow', features: [], searchTerms: ['cow'], emojiAccurate: true } }] }, preparation: { id, state: 'complete', tiles: [{ index: 0, state: 'ready', result: picture }] } });
 beforeEach(() => { vi.clearAllMocks(); mocks.save.mockResolvedValue(undefined); mocks.fetch.mockResolvedValue({}); });
+afterEach(() => vi.useRealTimers());
 
 it('publishes usable words immediately and only installs assets after their bytes are verified locally', async () => {
   let release!: () => void; mocks.save.mockImplementation(() => new Promise<void>(resolve => { release = resolve; }));
@@ -76,16 +77,39 @@ it('keeps the last visible preview stable and cancels its batch when saved durin
   expect(mocks.fetch.mock.calls.some(call => call[1] === `/api/pictures/batches/${id}/cancel`)).toBe(true);
 });
 
-it('never installs generated pictures for library-only requests or missing downloads', async () => {
-  const input = envelope(); input.proposal.picturePolicy = { ...defaultPicturePolicy, mode: 'library' };
+it.each([
+  { ...defaultPicturePolicy, mode: 'library' as const },
+  { ...defaultPicturePolicy, style: 'line' as const },
+])('keeps the emoji when a generated color picture violates the $mode/$style policy', async policy => {
+  const input = envelope(); input.proposal.picturePolicy = policy;
   const result = await prepareServerPictures(undefined, input, starterLibrary().settings, {});
   expect(mocks.save).not.toHaveBeenCalled(); expect(result.proposal.pictures![0].illustration.kind).toBe('emoji'); expect(result.issues).toHaveLength(1);
 });
 
-it('rejects duplicate indices and results from another batch', async () => {
-  const input = envelope(); input.preparation!.tiles.push(input.preparation!.tiles[0]);
+it.each([
+  { reason: 'missing', indices: [0] },
+  { reason: 'duplicate', indices: [0, 0] },
+  { reason: 'out-of-range', indices: [0, 2] },
+])('rejects $reason tile indices before saving any picture', async ({ indices }) => {
+  const input = envelope();
+  input.proposal.tiles.push({ ...input.proposal.tiles[0], label: 'Sheep' });
+  input.preparation!.tiles = indices.map(index => ({ index, state: 'ready', result: picture }));
   await expect(prepareServerPictures(undefined, input, starterLibrary().settings, {})).rejects.toThrow('Invalid picture batch');
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it('rejects a poll for another draft before displaying or saving its pictures', async () => {
+  vi.useFakeTimers();
+  const input = envelope(), preview = vi.fn();
+  mocks.fetch.mockResolvedValueOnce({ ...input.preparation, id: '10000000-0000-4000-8000-000000000002' });
+  input.preparation = { id, state: 'working', tiles: [{ index: 0, state: 'generating' }] };
+  const work = prepareServerPictures(undefined, input, starterLibrary().settings, { preview });
+  const rejected = expect(work).rejects.toThrow('another draft');
+  await vi.runAllTimersAsync();
+  await rejected;
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(preview.mock.lastCall![0].tiles[0].illustration.kind).toBe('emoji');
+  expect(mocks.fetch.mock.lastCall![1]).toBe(`/api/pictures/batches/${id}/cancel`);
 });
 
 it('keeps the visible photo when a requested replacement fails', async () => {
@@ -105,10 +129,4 @@ it('retains a verified unsaved picture through a wording-only refinement', async
   const result = await prepareServerPictures(undefined, input, starterLibrary().settings, {}, previous);
   expect(result.proposal.pictures![0].illustration).toEqual(picture);
   expect(mocks.save).not.toHaveBeenCalled();
-});
-
-it('rejects server pictures that violate explicit line-art presentation', async () => {
-  const input = envelope(); input.proposal.picturePolicy = { ...defaultPicturePolicy, style: 'line' };
-  const result = await prepareServerPictures(undefined, input, starterLibrary().settings, {});
-  expect(mocks.save).not.toHaveBeenCalled(); expect(result.issues).toHaveLength(1);
 });

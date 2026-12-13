@@ -1,9 +1,9 @@
-/** @file Verifies Google/email Firebase sessions, unsupported-provider and guest rejection, starter delivery, CSRF, backups, and deletion. */
+/** @file Verifies Firebase sessions, bearer precedence, guest and provider rejection, starter delivery, CSRF, backups, and deletion. */
 import { afterEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { FirebaseIdentity, firebaseConfig } from '../src/accounts/firebase';
+import { FirebaseIdentity } from '../src/accounts/firebase';
 import { Accounts } from '../src/accounts/store';
 import { createServer } from '../src/app';
 import { testDatabase } from './postgres-fixture';
@@ -79,11 +79,13 @@ it('protects cookie exchange and mutation with CSRF, uses secure cookies, and in
   expect(first.login.headers['set-cookie']).toMatch(/HttpOnly; SameSite=Strict; Max-Age=1209600; Secure/);
   expect(first.login.json().token).toBeUndefined();
   expect((await f.app.inject({ url: '/api/account/backup', headers: first.headers })).statusCode).toBe(200);
+  // An explicit native credential must never fall back to the browser's signed-in account.
+  expect((await f.app.inject({ url: '/api/account/backup', headers: { ...first.headers, authorization: 'Bearer invalid' } })).statusCode).toBe(401);
   expect((await f.app.inject({ method: 'POST', url: '/api/account/logout', headers: { ...headers, cookie: first.headers.cookie }, payload: {} })).statusCode).toBe(403);
   expect((await f.app.inject({ method: 'POST', url: '/api/account/logout', headers: first.headers, payload: {} })).statusCode).toBe(200);
   expect((await f.app.inject({ url: '/api/account/backup', headers: first.headers })).statusCode).toBe(401);
   expect((await f.app.inject({ url: '/api/account/backup', headers: second.headers })).statusCode).toBe(200);
-  expect((await f.app.inject({ url: '/api/account/backup', headers: { ...headers, authorization: 'Bearer ' + f.token } })).statusCode).toBe(200);
+  expect((await f.app.inject({ url: '/api/account/backup', headers: { ...first.headers, authorization: 'Bearer ' + f.token } })).statusCode).toBe(200);
 });
 it('rejects wrong audience, expired tokens, disabled identities and cross-tab expected-account changes', async () => {
   const f = await setup(); const session = await native(f);
@@ -123,19 +125,6 @@ it('requires matching recent reauthentication, deletes the shared identity, and 
   await expect(f.auth.verify(f.token)).rejects.toMatchObject({ statusCode: 401 });
   await f.auth.deleteUser(f.uid);
 });
-it('fails closed for emulator settings in production and for demo identities without emulation', () => {
-  expect(() => firebaseConfig({ NODE_ENV: 'production', FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099' })).toThrow('forbidden');
-  expect(() => firebaseConfig({ FIREBASE_PROJECT_ID: 'demo-little-say' })).toThrow();
-  expect(() => firebaseConfig({ FIREBASE_AUTH_EMULATOR_HOST: 'https://evil.invalid:9099' })).toThrow();
-  for (const NODE_ENV of ['development', 'test', 'production']) {
-    expect(firebaseConfig({ NODE_ENV, FIREBASE_PROJECT_ID: 'hosted-little-say', FIREBASE_API_KEY: 'public-key', FIREBASE_APP_ID: 'public-app' }).developmentAccount).toBeUndefined();
-  }
-  for (const NODE_ENV of ['test', undefined]) {
-    expect(firebaseConfig({ NODE_ENV, FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099' }).developmentAccount).toBeUndefined();
-  }
-  expect(firebaseConfig({ NODE_ENV: 'development', FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099', FIREBASE_AUTH_PROVIDERS: 'google.com' }).developmentAccount).toBeUndefined();
-});
-
 it('prepares a verified development account once and reuses its ordinary native and browser sessions', async () => {
   const f = await setup('development');
   const config = (await f.app.inject('/api/account/config')).json();

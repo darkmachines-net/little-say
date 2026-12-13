@@ -1,5 +1,5 @@
 /**
- * @file Verifies library and saved creation-draft validation, AI constraints, and revision-safe edits.
+ * @file Verifies library migration, saved creation-draft validation, AI constraints, and revision-safe edits.
  */
 
 import { starterLibrary } from '../../../tests/fixtures/library';
@@ -44,6 +44,12 @@ describe('safe local board proposals', () => {
     const library = starterLibrary(); expect(migrateLibrary(library)).toEqual(library);
     expect(() => migrateLibrary({ ...library, version: 3 })).toThrow();
     expect(() => migrateLibrary({ ...library, boards: [{ ...library.boards[0], tiles: [] }] })).toThrow();
+  });
+  it('defaults automatic speech for older libraries while preserving photos and board content', () => {
+    const library = starterLibrary();
+    library.boards[0].tiles[0].illustration = { kind: 'photo', assetId: 'cow-photo', zoom: 1, x: 0, y: 0 };
+    const { autoSpeech: _autoSpeech, ...settings } = library.settings;
+    expect(migrateLibrary({ ...library, settings })).toEqual(library);
   });
   it('round-trips explicitly saved progress without retaining provider operation state', () => {
     const progress = { prompt: 'Make the cow green', history: [{ prompt: 'Cow', reply: 'A farm board.' }], draft: { boardId: null, baseRevision: null, proposal: draft, timing: { draftMs: 100, resolveMs: 0, templateHit: false }, speech: [] }, picturePolicy: defaultPicturePolicy, clarifying: false };

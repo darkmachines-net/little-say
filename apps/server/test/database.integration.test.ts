@@ -1,13 +1,40 @@
-/** @file Exercises maintenance indexes and future additive schema compatibility, atomic transactions, and disposable PostgreSQL schema isolation. */
+/** @file Exercises schema compatibility, maintenance indexes, atomic transactions and per-worker health in isolated PostgreSQL. */
 import pg from 'pg';
 import { PG_MIGRATE_LOCK_ID } from 'node-pg-migrate';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { checkDatabase, migrateDatabase, SCHEMA_VERSIONS, transaction } from '../src/database';
 import { testDatabase } from './postgres-fixture';
 
 let database: Awaited<ReturnType<typeof testDatabase>>;
 beforeEach(async () => { database = await testDatabase(); });
 afterEach(async () => { await database?.close(); });
+
+it('reports a stale polling container as unhealthy even while a sibling is active, then recovers on its own heartbeat', async () => {
+  const { config, pool } = database;
+  const exitCode = process.exitCode;
+  const probe = async () => {
+    vi.resetModules();
+    process.exitCode = 0;
+    await import('../src/worker-health');
+    return process.exitCode;
+  };
+  try {
+    for (const [key, value] of Object.entries({
+      PGHOST: config.host, PGPORT: String(config.port), PGDATABASE: config.database, PGUSER: config.user,
+      PGPASSWORD: String(config.password), PGOPTIONS: config.options, PGSSLMODE: config.ssl ? 'verify-full' : 'disable',
+      HOSTNAME: 'worker-a',
+    })) vi.stubEnv(key, value);
+    await pool.query("INSERT INTO worker_heartbeats(id,seen_at) VALUES ('worker-a',now()-interval '45 seconds'),('worker-b',now())");
+    expect(await probe()).toBe(1);
+    await pool.query("UPDATE worker_heartbeats SET seen_at=now() WHERE id='worker-a'");
+    expect(await probe()).toBe(0);
+    await pool.query('DROP TABLE worker_heartbeats');
+    expect(await probe()).toBe(1);
+  } finally {
+    process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+  }
+});
 
 it('initializes account tables and repeats migrations without duplicate versions', async () => {
   await checkDatabase(database.pool);

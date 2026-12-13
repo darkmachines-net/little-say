@@ -1,7 +1,7 @@
-/** @file Exercises authenticated setup with a three-language cap, generated drafts, retries, persistence, and manual creation through Add Card. */
+/** @file Browser tests exercise authenticated setup with a three-language cap, generated drafts, retries, persistence, and manual creation through Add Card. */
 
 import { openSignedInApp } from './accountFixture';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 import { addUserLanguage, removeUserLanguage } from './existingLibrary';
 import { type ProposalRequest, type StarterTopic } from '../../packages/core/src/schema';
 

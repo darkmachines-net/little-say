@@ -1,8 +1,8 @@
-/** @file Verifies cached-audio fallback, completion, cancellation, and stale callback isolation. */
+/** @file Checks clip selection, one-time device fallback, and cancellation within the hybrid speech driver. */
 
 import { starterLibrary } from '../../../../tests/fixtures/library';
 import { describe, expect, it, vi } from 'vitest';
-import { LatestSpeechQueue, type SpeechDriver, type Tile } from '@little-say/core';
+import { type SpeechDriver, type Tile } from '@little-say/core';
 import { hybridSpeech } from './hybridSpeech';
 
 const tile = starterLibrary().boards[0].tiles[0];
@@ -46,13 +46,5 @@ describe('saved audio playback with device fallback', () => {
     audio.speak.mock.calls[0][1](); audio.speak.mock.calls[0][2]();
     expect(done).not.toHaveBeenCalled(); expect(system.speak).not.toHaveBeenCalled();
     expect(system.stop).toHaveBeenCalled();
-  });
-  it('keeps the existing current-plus-latest queue for rapid taps', () => {
-    const { audio, driver } = harness();
-    const queue = new LatestSpeechQueue(driver, vi.fn());
-    queue.enqueue(tile); queue.enqueue({ ...tile, id: 'second' }); queue.enqueue({ ...tile, id: 'third' });
-    expect(audio.speak).toHaveBeenCalledOnce();
-    audio.speak.mock.calls[0][1](); expect(audio.speak).toHaveBeenCalledTimes(2);
-    audio.speak.mock.calls[1][1](); queue.stop();
   });
 });

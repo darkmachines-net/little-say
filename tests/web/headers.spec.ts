@@ -1,6 +1,6 @@
-/** @file Verifies welcome actions, offline privacy access, responsive headers, navigation and full-screen play. */
+/** @file Browser tests verify welcome actions, offline privacy access, responsive headers, navigation and full-screen play. */
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 import { mkdir } from 'node:fs/promises';
 import { openExistingLibrary } from './existingLibrary';
 import { openBoardLanguages, openBoardPictures } from './boardEditor';

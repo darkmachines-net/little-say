@@ -1,5 +1,5 @@
-/** @file Verifies creation-draft retention and guarded exits from a ready editor, reload isolation, clarification recovery, first-save recency, and write retry. */
-import { expect, test, type Page } from '@playwright/test';
+/** @file Browser tests verify creation-draft retention and guarded exits from a ready editor, reload isolation, clarification recovery, first-save recency, and write retry. */
+import { expect, test, type Page } from './test';
 import { openExistingLibrary } from './existingLibrary';
 import { openBoardPictures, waitForAiTurn } from './boardEditor';
 

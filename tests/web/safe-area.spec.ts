@@ -1,6 +1,6 @@
-/** @file Verifies editor typing, open-canvas account entry, Settings, dialogs, and play controls stay inside changing system-bar/cutout insets. */
+/** @file Browser tests verify editor typing, open-canvas account entry, Settings, dialogs, and play controls stay inside changing system-bar/cutout insets. */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from './test';
 import { mkdir } from 'node:fs/promises';
 import { openSignedInApp } from './accountFixture';
 import { openExistingLibrary } from './existingLibrary';
