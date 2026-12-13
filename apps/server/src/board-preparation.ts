@@ -1,4 +1,4 @@
-/** @file Publishes validated words early and prepares cancellable picture batches with scoped owner and generic cache reads. */
+/** @file Publishes validated words early and coordinates cancellable picture batches with generic reuse. */
 
 import { createHash } from 'node:crypto';
 import { cacheStore, type CacheStore } from './hosting/storage';
@@ -13,12 +13,12 @@ import { PictureScheduler } from './picture-scheduler';
 import { type SpeechCache } from './speech-cache';
 
 type Record = { fingerprint: string; batch: PictureBatch; envelope?: BoardProposal };
-type PendingTile = { index: number; concept: PictureConcept; mode: 'auto' | 'library' | 'generated'; style: 'color' | 'line'; instruction: string; regenerate: boolean };
+type PendingTile = { index: number; concept: PictureConcept; mode: 'auto' | 'library' | 'generated'; instruction: string; regenerate: boolean };
 export type PreparationMetric = { operation: string; milliseconds?: number; count?: number; cacheHit?: boolean; requestId?: string; stage?: string; failure?: DraftFailure };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Owns standard negotiated board preparation; manual and older-client picture jobs remain independently usable. */
+/** Owns board preparation independently of manual picture jobs. */
 export class BoardPreparation {
   private records = new Map<string, Record>();
   private pending = new Map<string, Promise<BoardProposal>>();
@@ -37,8 +37,9 @@ export class BoardPreparation {
   constructor(directory: string | CacheStore, private provider: AiProvider, private pictures: PictureJobs, readonly content: GenericContent, private speech?: SpeechCache, concurrency = 6, private metric?: (event: PreparationMetric) => void) {
     this.storage = cacheStore(directory); this.scheduler = new PictureScheduler(concurrency); this.ready = this.storage.shared ? Promise.resolve() : this.restore();
   }
-  private async restore(ids?: string[]) {
-    const names = ids ? ids.filter(id => uuid.test(id) && !this.records.has(id)).map(id => `batch-${id}.json`)
+  private async restore(id?: string) {
+    if (id !== undefined && (!uuid.test(id) || this.records.has(id))) return;
+    const names = id !== undefined ? [`batch-${id}.json`]
       : (await this.storage.list()).filter(name => /^batch-[0-9a-f-]+\.json$/.test(name));
     if (!names.length) return;
     for (const [name, data] of await this.storage.readRecords(names)) {
@@ -64,10 +65,9 @@ export class BoardPreparation {
     return work;
   }
   /**
-   * Start once for a caller-generated request ID; the ID permits cancellation before the response arrives.
+   * Start once for a durable job ID; the ID permits cancellation before the response arrives.
    * Trusted pictures resolve immediately without visual review. Pending work returns in one aggregate
-   * batch. A previous preparation may retain private draft pictures only while source revision, meaning
-   * and presentation match; retention does not admit them to shared reuse.
+   * batch. Retrying the same request ID returns its recorded batch without starting new work.
    * onDraft publishes a detached word preview with a persisted, pollable batch before picture lookup.
    */
   async propose(request: ProposalRequest, onDraft?: (draft: BoardProposal) => Promise<void>): Promise<BoardProposal> {
@@ -75,7 +75,7 @@ export class BoardPreparation {
     if (!request.preparationId || this.closed) throw new Error('Preparation unavailable.');
     const id = request.preparationId;
     if (this.storage.shared) {
-      await this.restore(request.previousPreparationId && request.conversation?.draft ? [id, request.previousPreparationId] : [id]);
+      await this.restore(id);
       // Shutdown can arrive during the lookup, before this request has its own abort controller.
       if (this.closed) throw new Error('Preparation unavailable.');
     }
@@ -106,7 +106,7 @@ export class BoardPreparation {
       const related = template ? [] : await this.content.related(request);
       controller.signal.throwIfAborted();
       stage = 'draft';
-      const generated = template?.board ?? await this.provider.prepare!(request, related, controller.signal);
+      const generated = template?.board ?? await this.provider.prepare(request, related, controller.signal);
       stage = 'validate';
       const proposal = validateGeneratedBoard(generated, request.board);
       controller.signal.throwIfAborted();
@@ -128,44 +128,35 @@ export class BoardPreparation {
       }
       stage = 'pictures';
       const pending: PendingTile[] = [];
-      const prior = request.previousPreparationId && request.conversation?.draft ? this.records.get(request.previousPreparationId) : undefined;
-      const sameSource = prior?.envelope?.boardId === (request.board?.id ?? null) && prior?.envelope?.baseRevision === (request.board?.revision ?? null);
-      const signature = (tile: GeneratedBoard['tiles'][number]) => hash({ existingId: tile.existingId, concept: tile.pictureConcept, emoji: tile.emoji, options: tile.pictureOptions });
       const resolveStart = Date.now();
       await this.content.loadPictures(proposal);
       controller.signal.throwIfAborted();
       await Promise.all(proposal.tiles.map(async (tile, index) => {
         const concept = tile.pictureConcept!;
         const mode = tile.pictureOptions?.mode ?? proposal.picturePolicy?.mode ?? defaultPicturePolicy.mode;
-        const style = tile.pictureOptions?.style ?? proposal.picturePolicy?.style ?? defaultPicturePolicy.style;
         const regenerate = Boolean(tile.replacePicture && mode === 'generated');
         const state = record.batch.tiles[index];
         if (tile.existingId && !tile.replacePicture) { state.state = 'ready'; return; }
         if (mode === 'emoji') { state.state = 'ready'; return; }
-        if (sameSource && prior?.envelope && !tile.replacePicture && JSON.stringify(proposal.picturePolicy) === JSON.stringify(prior.envelope.proposal.picturePolicy)) {
-          const previous = prior.envelope.proposal.tiles.findIndex(value => signature(value) === signature(tile));
-          const retained = prior.batch.tiles.find(value => value.index === previous && value.state === 'ready')?.result;
-          if (retained && retained.kind !== 'unresolved' && (mode !== 'library' || retained.kind === 'library') && (mode !== 'generated' || retained.kind === 'generated') && await this.pictures.read(retained.assetId)) { state.result = retained; state.state = 'ready'; return; }
-        }
         const instruction = tile.pictureOptions?.instruction ?? '';
         const known = genericConcept(concept, instruction);
-        const cached = known && !regenerate && (template?.pictures.find(value => value.index === index)?.picture ?? await this.content.picture(known, style));
-        if (cached && cached.kind !== 'unresolved' && cached.style === style && (mode !== 'library' || cached.kind === 'library') && (mode !== 'generated' || cached.kind === 'generated') && await this.pictures.read(cached.assetId)) {
+        const cached = known && !regenerate && (template?.pictures.find(value => value.index === index)?.picture ?? await this.content.picture(known));
+        if (cached && cached.kind !== 'unresolved' && (mode !== 'library' || cached.kind === 'library') && (mode !== 'generated' || cached.kind === 'generated') && await this.pictures.read(cached.assetId)) {
           state.result = cached; state.state = 'ready'; this.metric?.({ operation: 'picture-cache-hit', count: 1 }); return;
         }
-        if (known?.source && mode !== 'generated' && style === 'color') {
+        if (known?.source && mode !== 'generated') {
           // Bundled assets never wait on an external catalog download in the proposal path.
           const seeded = await this.pictures.seed(known.source);
           if (seeded) { state.result = seeded; state.state = 'ready'; await this.content.rememberPicture(known, seeded); this.metric?.({ operation: 'seed-hit', count: 1 }); return; }
         }
         if (known && mode !== 'library' && !regenerate) {
-          const seeded = await this.pictures.generatedSeed(known.id, style);
+          const seeded = await this.pictures.generatedSeed(known.id);
           if (seeded) { state.result = seeded; state.state = 'ready'; await this.content.rememberPicture(known, seeded); this.metric?.({ operation: 'seed-hit', count: 1 }); return; }
         }
         const emojiAccurate = concept.emojiAccurate && !instruction && !proposal.tiles.some(other => other !== tile && other.emoji === tile.emoji && other.pictureConcept?.description !== concept.description);
         if (mode === 'auto' && emojiAccurate) { state.state = 'ready'; return; }
         const requiredConcept = instruction ? { ...concept, features: [...concept.features, `Picture requirement: ${instruction}`] } : concept;
-        state.state = 'queued'; pending.push({ index, concept: requiredConcept, mode, style, instruction, regenerate });
+        state.state = 'queued'; pending.push({ index, concept: requiredConcept, mode, instruction, regenerate });
       }));
       controller.signal.throwIfAborted();
       this.rejectDuplicates(record, proposal);
@@ -173,7 +164,7 @@ export class BoardPreparation {
         const tile = proposal.tiles[state.index];
         const mode = tile.pictureOptions?.mode ?? proposal.picturePolicy?.mode ?? 'auto';
         if (mode !== 'emoji' && (!tile.existingId || tile.replacePicture)) {
-          state.state = 'queued'; pending.push({ index: state.index, concept: tile.pictureConcept!, mode, style: tile.pictureOptions?.style ?? proposal.picturePolicy?.style ?? defaultPicturePolicy.style, instruction: tile.pictureOptions?.instruction ?? '', regenerate: Boolean(tile.replacePicture && mode === 'generated') });
+          state.state = 'queued'; pending.push({ index: state.index, concept: tile.pictureConcept!, mode, instruction: tile.pictureOptions?.instruction ?? '', regenerate: Boolean(tile.replacePicture && mode === 'generated') });
         }
       }
       record.batch.tiles.sort((a, b) => a.index - b.index);
@@ -214,7 +205,7 @@ export class BoardPreparation {
   }
   /**
    * Batch uncertain library checks, then queue genuine generation gaps and validate each new image once.
-   * Canonical work coalesces by meaning and style; explicit regeneration uses a private key. Cache and
+   * Canonical work coalesces by meaning; explicit regeneration uses a private key. Cache and
    * catalog lookups never wait behind the paid-generation scheduler, and failures do not trigger retries.
    */
   private async finish(record: Record, request: ProposalRequest, pending: PendingTile[], controller: AbortController) {
@@ -227,7 +218,7 @@ export class BoardPreparation {
       for (const tile of finding) record.batch.tiles.find(value => value.index === tile.index)!.state = 'finding';
       await this.persist(record);
       const sources = await Promise.all(finding.map(async tile => {
-        const entries = [...new Map(tile.concept.searchTerms.flatMap(term => searchPictures(term, tile.style, 3)).map(entry => [entry.id, entry])).values()].slice(0, 3);
+        const entries = [...new Map(tile.concept.searchTerms.flatMap(term => searchPictures(term, 3)).map(entry => [entry.id, entry])).values()].slice(0, 3);
         const loaded = await Promise.allSettled(entries.map(entry => this.pictures.library(entry.id)));
         return { tile, loaded: loaded.flatMap(value => value.status === 'fulfilled' ? [value.value] : []) };
       }));
@@ -253,17 +244,17 @@ export class BoardPreparation {
         try {
           const known = genericConcept(tile.concept, tile.instruction);
           const concept = known ? canonicalPictureConcept(known) : tile.concept;
-          const key = known && !tile.regenerate ? `generic:${known.id}:${tile.style}` : `${record.batch.id}:${tile.index}`;
+          const key = known && !tile.regenerate ? `generic:${known.id}` : `${record.batch.id}:${tile.index}`;
           state.result = await this.scheduler.subscribe(key, record.batch.id, signal, async sharedSignal => {
             sharedSignal.throwIfAborted();
             this.metric?.({ operation: 'generate', count: 1 });
-            const bytes = await provider.generate(concept, tile.style, sharedSignal);
+            const bytes = await provider.generate(concept, sharedSignal);
             sharedSignal.throwIfAborted();
             const candidate = { id: 'generated', name: concept.description, bytes };
             const valid = provider.validate ? await provider.validate(concept, candidate, known ? [] : neighbors, sharedSignal) : await provider.select(concept, [candidate], known ? [] : neighbors, sharedSignal) === 'generated';
             sharedSignal.throwIfAborted();
             if (!valid) throw new Error('Picture did not match.');
-            const picture: ResolvedPicture = { kind: 'generated', assetId: await this.pictures.store(bytes), description: concept.description, style: tile.style, model: provider.model };
+            const picture: ResolvedPicture = { kind: 'generated', assetId: await this.pictures.store(bytes), description: concept.description, style: 'color', model: provider.model };
             sharedSignal.throwIfAborted();
             if (known) await this.content.rememberPicture(known, picture);
             return picture;
@@ -279,10 +270,10 @@ export class BoardPreparation {
       if (!signal.aborted) { record.batch.state = 'error'; for (const tile of record.batch.tiles) if (tile.state !== 'ready') tile.state = 'fallback'; await this.persist(record).catch(() => {}); }
     }
   }
-  /** Read aggregate status without starting new work or exposing another board's context. */
+  /** Read only the requested batch without starting new work or exposing another board’s context. */
   async status(id: string): Promise<PictureBatch | null> {
     await this.ready;
-    if (this.storage.shared) await this.restore([id]);
+    if (this.storage.shared) await this.restore(id);
     return uuid.test(id) ? structuredClone(this.records.get(id)?.batch ?? null) : null;
   }
   /** Keep a durable worker request alive until all preparation work has settled; abort cancels its draft. */
@@ -292,10 +283,10 @@ export class BoardPreparation {
     try { if (signal.aborted) await this.cancel(id); await this.finishing.get(id); signal.throwIfAborted(); }
     finally { signal.removeEventListener('abort', cancel); }
   }
-  /** Cancel by known request ID, including requests whose proposal has not returned yet. */
+  /** Cancel a single request by ID, including one whose proposal has not returned yet. */
   async cancel(id: string): Promise<PictureBatch | null> {
     await this.ready; if (!uuid.test(id)) return null;
-    if (this.storage.shared) await this.restore([id]);
+    if (this.storage.shared) await this.restore(id);
     let record = this.records.get(id);
     if (!record) { record = { fingerprint: '', batch: { id, state: 'cancelled', tiles: [] } }; this.records.set(id, record); }
     if (record.batch.state === 'working') { record.batch.state = 'cancelled'; this.active.get(id)?.abort(); }

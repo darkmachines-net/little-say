@@ -1,4 +1,4 @@
-/** @file Explains picture choices, photo backup and AI processing alongside board and card controls. */
+/** @file Explains picture sources, photo backup and AI processing for boards and individual cards. */
 
 import { useState } from 'react';
 import { Linking, Switch, Text, View } from 'react-native';
@@ -18,21 +18,21 @@ function PictureSwitch({ label, description, value, onChange, disabled = false }
   return <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16, opacity: disabled ? 0.5 : 1 }}><View style={{ flex: 1, gap: 5 }}><Text style={[styles.label, { marginBottom: 0 }]}>{label}</Text><Text style={styles.small}>{description}</Text></View><View style={{ minHeight: 44, justifyContent: 'center' }}><Switch accessibilityLabel={label} accessibilityHint={description} value={value} onValueChange={onChange} disabled={disabled} trackColor={{ false: theme.line, true: theme.accent }} /></View></View>;
 }
 
-/** Edit draft picture preferences; these controls never start work or change saved pictures themselves. */
+/** Choose a picture source for the draft without starting work or changing saved pictures. */
 export function PicturePreferences({ value, onChange, disabled = false }: { value: PicturePolicy; onChange: (value: PicturePolicy) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   return <View style={{ gap: 20 }}>
-    <PictureChoiceField label="Picture source" value={value.mode} choices={pictureModes} expanded={open} onExpand={setOpen} disabled={disabled} onChange={mode => onChange({ ...value, mode, style: 'color' })} />
+    <PictureChoiceField label="Picture source" value={value.mode} choices={pictureModes} expanded={open} onExpand={setOpen} disabled={disabled} onChange={mode => onChange({ mode })} />
   </View>;
 }
 
-/** Make card overrides explicit, including the current inherited board choice and a separate protection switch. */
+/** Choose a card source or inherit the board’s choice, with a separate switch for picture protection. */
 export function CardPicturePreferences({ options, policy, onChange, disabled = false }: { options: NonNullable<Tile['pictureOptions']>; policy: PicturePolicy; onChange: (changes: Partial<NonNullable<Tile['pictureOptions']>>) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const boardMode = pictureModes.find(choice => choice.value === policy.mode)!;
   return <View style={{ gap: 20 }}>
     <PictureSwitch label="Keep this picture" description="Protect this card from board-wide picture changes." value={options.locked} disabled={disabled} onChange={locked => onChange({ locked })} />
-    <PictureChoiceField<PicturePolicy['mode'] | 'board'> label="Picture source for this card" value={options.mode ?? 'board'} choices={[{ value: 'board', label: `Follow board · ${boardMode.label}`, description: boardMode.description }, ...pictureModes]} expanded={open} onExpand={setOpen} disabled={disabled} onChange={mode => onChange({ mode: mode === 'board' ? undefined : mode, style: undefined })} />
+    <PictureChoiceField<PicturePolicy['mode'] | 'board'> label="Picture source for this card" value={options.mode ?? 'board'} choices={[{ value: 'board', label: `Follow board · ${boardMode.label}`, description: boardMode.description }, ...pictureModes]} expanded={open} onExpand={setOpen} disabled={disabled} onChange={mode => onChange({ mode: mode === 'board' ? undefined : mode })} />
   </View>;
 }
 

@@ -8,7 +8,7 @@ import { mkdir } from 'node:fs/promises';
 import { openExistingLibrary } from './existingLibrary';
 import { type BoardProposal, type PictureJobRequest, type ResolvedPicture } from '@little-say/core';
 
-const policy = { mode: 'auto' as const, style: 'color' as const, consistent: true };
+const policy = { mode: 'auto' as const };
 const labels = ['Dump truck', 'Concrete truck', 'Excavator', 'Bulldozer', 'Crane truck', 'Road roller'];
 const draft = (): BoardProposal => ({ boardId: null, baseRevision: null, proposal: { title: 'Construction vehicles', explanation: 'Six distinct construction vehicles.', needsClarification: false, picturePolicy: policy, tiles: labels.map((label, index) => ({ existingId: null, label, speech: label, language: 'en-US', emoji: index < 2 ? '🚚' : '🚜', color: 'sage' })) } });
 async function library(page: Page) {
@@ -28,9 +28,9 @@ async function mockPictures(page: Page, pending = false) {
   await page.route('**/api/pictures/jobs', route => {
     const input = route.request().postDataJSON() as PictureJobRequest; jobs.push(input);
     const index = Math.max(0, labels.indexOf(input.concept.description));
-    return route.fulfill({ json: { id: input.requestId, draftId: input.draftId, tileId: input.tileId, state: pending ? 'working' : 'complete', result: pending ? undefined : { kind: 'generated', assetId: images[index].id, style: input.style, description: input.concept.description, model: 'mock' } } });
+    return route.fulfill({ json: { id: input.requestId, draftId: input.draftId, tileId: input.tileId, state: pending ? 'working' : 'complete', result: pending ? undefined : { kind: 'generated', assetId: images[index].id, style: 'color', description: input.concept.description, model: 'mock' } } });
   });
-  await page.route('**/api/pictures/jobs/*', route => { const id = route.request().url().split('/').at(-1)!; const input = jobs.find(job => job.requestId === id)!; const image = images[Math.max(0, labels.indexOf(input.concept.description))]; return route.fulfill({ json: { id, draftId: input.draftId, tileId: input.tileId, state: ready.has(input.concept.description) ? 'complete' : 'working', result: ready.has(input.concept.description) ? { kind: 'generated', assetId: image.id, style: input.style, description: input.concept.description, model: 'mock' } : undefined } }); });
+  await page.route('**/api/pictures/jobs/*', route => { const id = route.request().url().split('/').at(-1)!; const input = jobs.find(job => job.requestId === id)!; const image = images[Math.max(0, labels.indexOf(input.concept.description))]; return route.fulfill({ json: { id, draftId: input.draftId, tileId: input.tileId, state: ready.has(input.concept.description) ? 'complete' : 'working', result: ready.has(input.concept.description) ? { kind: 'generated', assetId: image.id, style: 'color', description: input.concept.description, model: 'mock' } : undefined } }); });
   await page.route('**/api/pictures/jobs/*/cancel', route => { const id = route.request().url().split('/').at(-2)!; cancelled.push(id); return route.fulfill({ json: { id, draftId: 'cancelled', tileId: 'cancelled', state: 'cancelled' } }); });
   await page.route('**/api/pictures/assets/*.png', route => {
     const found = images.find(image => route.request().url().endsWith(`${image.id}.png`));
@@ -280,12 +280,13 @@ test('board restyling previews changes, preserves a protected card, and supports
   await openBoardPictures(page);
   await page.getByRole('button', { name: 'Restyle board', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Apply pictures', exact: true })).toBeEnabled();
-  expect(jobs).toHaveLength(5); expect(jobs.every(job => job.style === 'color')).toBe(true);
+  expect(jobs).toHaveLength(5);
   expect((await library(page)).boards[0].tiles.every((tile: any) => tile.illustration.kind === 'emoji')).toBe(true);
   await page.getByRole('button', { name: 'Apply pictures', exact: true }).click();
   await expect(page.getByTestId('card-picture')).toHaveCount(5);
   const saved = (await library(page)).boards[0];
-  expect(saved.picturePolicy.style).toBe('color'); expect(saved.tiles[0].illustration).toEqual({ kind: 'emoji', emoji: '🐄' });
+  expect(saved.tiles.slice(1).every((tile: any) => tile.illustration.style === 'color')).toBe(true);
+  expect(saved.tiles[0].illustration).toEqual({ kind: 'emoji', emoji: '🐄' });
   await openBoardPictures(page);
   await page.getByRole('button', { name: 'Picture source: Automatic', exact: true }).click();
   await page.getByRole('button', { name: 'Emoji only', exact: true }).click();

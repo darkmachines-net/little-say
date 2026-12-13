@@ -19,8 +19,7 @@ describe('picture selection policy', () => {
   });
   it('keeps protected and emoji-only cards and supports mixed pictures', () => {
     const cards = [tile('a', '🐄', 'cow'), tile('b', '🚜', 'excavator', false), { ...tile('c', '🚜', 'bulldozer', false), locked: true }];
-    expect([...pictureTargets(cards, { ...defaultPicturePolicy, consistent: false })]).toEqual(['b']);
-    expect([...pictureTargets(cards, { ...defaultPicturePolicy, consistent: true })]).toEqual(['b']);
+    expect([...pictureTargets(cards, defaultPicturePolicy)]).toEqual(['b']);
     expect(pictureTargets(cards, { ...defaultPicturePolicy, mode: 'emoji' }).size).toBe(0);
     expect([...pictureTargets(cards, { ...defaultPicturePolicy, mode: 'library' })]).toEqual(['a', 'b']);
   });

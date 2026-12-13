@@ -19,11 +19,11 @@ it('embeds validated JSON without runtime source paths and keeps server prompts 
       import * as server from ${JSON.stringify(pathToFileURL(join(directory, 'server.js')).href)};
       console.log(JSON.stringify({ board: server.boardPrompts, pictures: server.picturePrompts,
         selection: server.pictureSelectionInstructions, review: server.pictureReviewInstructions,
-        generation: server.pictureGenerationPrompt('literal {{concept}} pictureGenerationPrompt(', ${JSON.stringify(concept)}),
+        generation: server.pictureGenerationPrompt(${JSON.stringify(concept)}),
         speech: server.speechInstructions('fr-FR') }));`;
     // This process has only bundled files, runs outside the checkout, and has no tsx loader or credentials.
     const actual = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '--eval', program], { cwd: directory, encoding: 'utf8' }));
-    expect(actual).toEqual({ board: boardPrompts, pictures: picturePrompts, selection: pictureSelectionInstructions, review: pictureReviewInstructions, generation: pictureGenerationPrompt('literal {{concept}} pictureGenerationPrompt(', concept), speech: speechInstructions('fr-FR') });
+    expect(actual).toEqual({ board: boardPrompts, pictures: picturePrompts, selection: pictureSelectionInstructions, review: pictureReviewInstructions, generation: pictureGenerationPrompt(concept), speech: speechInstructions('fr-FR') });
     const shared = await readFile(join(directory, 'shared.js'), 'utf8');
     for (const text of [boardPrompts.instructions, boardPrompts.translation, picturePrompts.analysis, speechInstructions('fr-FR')]) expect(shared.includes(text.slice(0, 80))).toBe(false);
   } finally { await rm(directory, { recursive: true, force: true }); }

@@ -1,4 +1,4 @@
-/** @file Verifies provider payloads, model overrides, and credential wiring with mocked transports. */
+/** @file Verifies prepared board, translation, color image and speech provider requests with mocked transports. */
 
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -8,13 +8,13 @@ import { openAISynthesis, speechProfile } from '../src/synthesis';
 import { boardPrompts, picturePrompts, pictureGenerationPrompt, pictureSelectionInstructions, pictureReviewInstructions, speechInstructions } from '../src/prompts';
 import { type ProposalRequest, type PictureConcept } from '@little-say/core';
 
-const calls = vi.hoisted(() => ({ parse: vi.fn(), generate: vi.fn(), send: vi.fn(), connect: vi.fn(), client: vi.fn() }));
+const calls = vi.hoisted(() => ({ create: vi.fn(), parse: vi.fn(), generate: vi.fn(), send: vi.fn(), connect: vi.fn(), client: vi.fn() }));
 vi.mock('openai', async importOriginal => ({
   ...await importOriginal<typeof import('openai')>(),
   default: class {
     /** Capture client options without opening a connection. */
     constructor(options: unknown) { calls.client(options); }
-    responses = { parse: calls.parse };
+    responses = { create: calls.create, parse: calls.parse };
     images = { generate: calls.generate };
   },
 }));
@@ -58,15 +58,14 @@ function expectTextRequest(system: string, input: unknown, name: string) {
 it.each(environments)('keeps board data literal and honors $name model settings', async ({ env, board, effort }) => {
   const provider = openAIProvider(env)!;
   const request: ProposalRequest = { prompt: data, board: null, languageProfile: { defaultLanguage: 'fr-FR', languages: ['fr-FR', 'ja-JP'] }, conversation: { history: [{ prompt: data, reply: data }], draft: null } };
-  const draft = { title: data, explanation: data, needsClarification: false, tiles: [], picturePolicy: { mode: 'auto', style: 'line', consistent: false } };
-  calls.parse.mockResolvedValue({ status: 'completed', output_parsed: draft });
-  for (const pictureCapability of [undefined, 1] as const) {
-    const input = { ...request, ...(pictureCapability ? { pictureCapability } : {}) };
-    const result = await provider.propose(input);
-    expectTextRequest(boardPrompts.instructions + (pictureCapability ? boardPrompts.pictures : ''), input, pictureCapability ? 'picture_soundboard' : 'soundboard');
-    expect(calls.parse.mock.lastCall![0]).toMatchObject({ model: board, reasoning: { effort }, max_output_tokens: pictureCapability ? 14000 : 12000 });
-    expect(result).toEqual(pictureCapability ? { ...draft, picturePolicy: { ...draft.picturePolicy, style: 'color' } } : draft);
-  }
+  const draft = { title: data, explanation: data, needsClarification: false, playLanguages: [], tiles: [], picturePolicy: { mode: 'auto' } };
+  calls.create.mockResolvedValue({ status: 'completed', output: [], output_text: JSON.stringify(draft) });
+  expect(await provider.prepare(request, [])).toEqual(draft);
+  expect(calls.create.mock.lastCall![0]).toMatchObject({ model: board, reasoning: { effort }, max_output_tokens: 14000, store: false,
+    input: [{ role: 'system', content: expect.stringContaining(boardPrompts.instructions + boardPrompts.pictures) },
+      { role: 'user', content: JSON.stringify({ request, templates: [] }) }],
+    text: { format: { name: 'prepared_soundboard', strict: true } },
+  });
   const translation = { boardId: 'board-1', baseRevision: 2, tiles: [{ id: 'tile-1', label: data, speech: data, language: 'fr-FR', targets: ['ja-JP'] }] };
   calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { translations: [] } });
   expect(await provider.translate!(translation)).toEqual({ translations: [] });
@@ -76,18 +75,18 @@ it.each(environments)('keeps board data literal and honors $name model settings'
 });
 
 it('retains picture protection and locks only deliberate replacement choices', async () => {
-  const tile = { existingId: 'cow', label: 'Cow', speech: 'Cow', language: 'en-US', emoji: '🐄', color: 'sage' as const };
+  const tile = { existingId: 'cow', label: 'Cow', speech: 'Cow', language: 'en-US', emoji: '🐄', color: 'sage' as const, languageMode: 'fixed' as const, translations: [] };
   const previous = { title: 'Farm', explanation: 'Farm', needsClarification: false, tiles: [{ ...tile, pictureOptions: { locked: true, instruction: '' } }] };
-  const request: ProposalRequest = { prompt: 'Change the words', board: null, pictureCapability: 1, conversation: { history: [], draft: previous } };
+  const request: ProposalRequest = { prompt: 'Change the words', board: null, conversation: { history: [], draft: previous } };
   const provider = openAIProvider({ AAC_OPENAI_KEY: 'synthetic-key' })!;
   for (const [replacePicture, pictureInstruction, pictureMode, locked] of [
     [false, '', null, true], [true, '', null, false], [true, 'A red cow', null, true], [true, '', 'library', true],
   ] as const) {
-    calls.parse.mockResolvedValue({ status: 'completed', output_parsed: {
-      ...previous, picturePolicy: { mode: 'auto', style: 'line', consistent: false },
-      tiles: [{ ...tile, replacePicture, pictureInstruction, pictureMode, pictureStyle: 'line', pictureConcept: concept }],
-    } });
-    const result = await provider.propose(request);
+    calls.create.mockResolvedValue({ status: 'completed', output: [], output_text: JSON.stringify({
+      ...previous, playLanguages: [], picturePolicy: { mode: 'auto' },
+      tiles: [{ ...tile, replacePicture, pictureInstruction, pictureMode, pictureConcept: concept }],
+    }) });
+    const result = await provider.prepare(request, []);
     expect(result.tiles[0]).toEqual({ ...tile, replacePicture, pictureConcept: concept, pictureOptions: { locked, instruction: pictureInstruction, ...(pictureMode ? { mode: pictureMode } : {}) } });
   }
 });
@@ -108,10 +107,8 @@ it.each(environments)('passes actual candidate pixels and bounded generation opt
     { role: 'user', content: [{ type: 'input_text', text: JSON.stringify({ concept, neighbors: [data] }) }, { type: 'input_text', text: JSON.stringify({ id: candidate.id, name: data }) }, pixels] },
   ] }), { signal });
   calls.generate.mockResolvedValue({ data: [{ b64_json: Buffer.from('image').toString('base64') }] });
-  for (const style of ['color', 'line'] as const) {
-    expect(await pictures.generate(concept, style, signal)).toEqual(Buffer.from('image'));
-    expect(calls.generate).toHaveBeenLastCalledWith({ model: image, n: 1, size: '1024x1024', quality: 'medium', background: 'transparent', output_format: 'png', moderation: 'auto', prompt: pictureGenerationPrompt(picturePrompts[style], concept) }, { signal });
-  }
+  expect(await pictures.generate(concept, signal)).toEqual(Buffer.from('image'));
+  expect(calls.generate).toHaveBeenLastCalledWith({ model: image, n: 1, size: '1024x1024', quality: 'medium', background: 'transparent', output_format: 'png', moderation: 'auto', prompt: pictureGenerationPrompt(concept) }, { signal });
   calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { rejected: [candidate.id] } });
   expect(await pictures.review([{ ...candidate, concept }])).toEqual([candidate.id]);
   expect(calls.parse).toHaveBeenLastCalledWith(expect.objectContaining({ model: board, store: false, input: [

@@ -1,4 +1,4 @@
-/** @file Verifies real starter seeds, shared-account reuse, repeatable initialization, single-read public playback, and Google/email and guest generation boundaries in Postgres. */
+/** @file Checks public starter speech playback and regeneration boundaries through authenticated job routes. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -39,7 +39,7 @@ async function setup() {
   };
   const hosting = { pool: db.pool, jobs, objects, enabled: false, access: new AccountAccess(accounts, auth) };
   const caches = apiCaches({ ...hosting, env: {} });
-  const app = await createServer({ provider: null, ...caches, accounts, auth, hosting }); cleanup.push(() => app.close());
+  const app = await createServer({ ...caches, accounts, auth, hosting }); cleanup.push(() => app.close());
   return { ...db, ...hosting, ...caches, app, account };
 }
 const headers = { 'x-little-say': '1' };

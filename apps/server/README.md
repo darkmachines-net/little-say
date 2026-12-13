@@ -1,6 +1,6 @@
 # API and web host
 
-`src/index.ts` starts the API using shared PostgreSQL and Firebase configuration. `src/worker.ts` executes durable AI jobs and maintenance. `src/app.ts` registers HTTP routes and serves the built browser app; its injectable provider mode is retained for isolated unit fixtures. `/api/health` reports capabilities; `/api/ready` verifies the additive migration prefix. Shutdown drains owned resources.
+`src/index.ts` starts the API using shared PostgreSQL and Firebase configuration. `src/worker.ts` executes durable AI jobs and maintenance. `src/app.ts` serves the built browser app and registers [operation routes](src/hosting/README.md#durable-operations). `/api/health` reports status, AI availability and the app version. `/api/ready` verifies the additive migration prefix. Shutdown drains owned resources.
 
 Registered account identities own server-funded AI requests. Owner checks protect jobs, cancellation and personal generated-media downloads, including direct Cloud Run URLs. Downloaded content remains available offline. [Account sessions](src/accounts/README.md) and the [shared hosting runtime](src/hosting/README.md) own these contracts; [client services](../mobile/src/services/README.md#accounts-and-sync) own sign-in and automatic backup behavior.
 

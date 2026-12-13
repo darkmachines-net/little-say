@@ -26,7 +26,7 @@ async function storeResolvedPicture(picture: Tile['illustration'], signal?: Abor
 
 /** Search the licensed symbol catalog for the supplied words. */
 export async function searchLibraryPictures(query: string, signal?: AbortSignal) {
-  return z.object({ entries: z.array(catalogEntrySchema) }).parse(await apiFetch(`/api/pictures/search?style=color&q=${encodeURIComponent(query)}`, { signal })).entries;
+  return z.object({ entries: z.array(catalogEntrySchema) }).parse(await apiFetch(`/api/pictures/search?q=${encodeURIComponent(query)}`, { signal })).entries;
 }
 
 /** Download and verify the selected library asset from the configured service before returning it. */
@@ -103,7 +103,7 @@ export async function prepareBoardPictures(board: Board, options: PictureWorkOpt
       options.signal?.addEventListener('abort', cancel, { once: true });
       try {
         const mode = tile.pictureOptions?.mode ?? policy.mode;
-        let job = pictureJobSchema.parse(await apiFetch('/api/pictures/jobs', json({ requestId: id, draftId, tileId: tile.id, concept: concepts.get(tile.id), style: 'color', mode: mode === 'emoji' ? 'auto' : mode, allowGeneration: mode !== 'library', regenerate: Boolean(options.regenerate), neighbors: board.tiles.filter(other => other.id !== tile.id).map(other => concepts.get(other.id)!.description) }, options.signal)));
+        let job = pictureJobSchema.parse(await apiFetch('/api/pictures/jobs', json({ requestId: id, draftId, tileId: tile.id, concept: concepts.get(tile.id), mode: mode === 'emoji' ? 'auto' : mode, allowGeneration: mode !== 'library', regenerate: Boolean(options.regenerate), neighbors: board.tiles.filter(other => other.id !== tile.id).map(other => concepts.get(other.id)!.description) }, options.signal)));
         while (job.state === 'queued' || job.state === 'working') { await pause(options.signal); job = pictureJobSchema.parse(await apiFetch(`/api/pictures/jobs/${id}`, { signal: options.signal })); }
         if (job.id !== id || job.draftId !== draftId || job.tileId !== tile.id) throw new Error('This picture belongs to an older draft.');
         if (job.state !== 'complete' || !job.result) throw new Error(job.error || 'Picture work stopped.');
