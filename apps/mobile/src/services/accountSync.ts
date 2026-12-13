@@ -1,4 +1,4 @@
-/** @file Exchanges owner-scoped account snapshots and verifies asset hashes to preserve local edits and offline playback. */
+/** @file Exchanges owner-scoped snapshots and reuses verified asset hashes within each sync to preserve local edits and offline playback. */
 
 import * as Crypto from 'expo-crypto';
 import { boardAssetKeys, mergeAssets, mergeBoards, syncSnapshotSchema, type Board, type Library, type SyncAsset, type SyncSnapshot } from '@little-say/core';
@@ -30,7 +30,7 @@ async function localAssets(boards: Board[]) {
   const candidates: Pick<SyncAsset, 'kind' | 'id' | 'key'>[] = [...required.images].map(key => {
     const [kind, id] = key.split(':'); return { kind: kind as 'photo' | 'picture', id };
   });
-  const audio = await storage.loadSpeechAssets();
+  const audio = await storage.loadSpeechAssets(required.speech);
   for (const key of required.speech) if (audio[key]) candidates.push({ kind: 'speech', id: audio[key].id, key });
   const assets: SyncAsset[] = [];
   for (const asset of candidates) {
@@ -61,8 +61,15 @@ export async function pruneLocalMedia(boards: Board[]) {
     storage.pruneSpeech(required.speech),
   ]);
 }
-/** Upload missing local assets, restore missing remote files, and commit a revision-checked complete backup. */
-export async function syncAccount(library: Library, session: AccountSession, signal: AbortSignal): Promise<SyncSnapshot> {
+function assetIdentity(asset: SyncAsset) {
+  return JSON.stringify([asset.kind, asset.id, asset.key]);
+}
+
+/**
+ * Restore and upload verified files before committing the complete backup. Record restored speech
+ * keys as writes succeed so retries can refresh those clips even after a revision conflict.
+ */
+export async function syncAccount(library: Library, session: AccountSession, signal: AbortSignal, restoredSpeech?: Set<string>): Promise<SyncSnapshot> {
   const remote = syncSnapshotSchema.parse(await accountRequest(session, '/backup', undefined, signal));
   // Never merge or upload local boards/media owned by another account on a shared device.
   const foreign = ownedByOtherAccount(library, session.account.id, session.server);
@@ -74,22 +81,30 @@ export async function syncAccount(library: Library, session: AccountSession, sig
   const boards = mergeBoards(baseline.boards, localBoards, remote.boards, board => conflictIds.get(board.id)!);
   const assets = mergeAssets(boards, baseline.assets, local, remote.assets);
   const available = new Set(remote.assets.map(asset => asset.hash));
+  const verified = new Map(local.map(asset => [assetIdentity(asset), asset.hash]));
   for (const asset of assets) {
     if (signal.aborted) throw new Error('Sync cancelled. Your local boards are unchanged.');
-    const bytes = await storage.readSyncAsset(asset);
+    // Do not retain a whole library of bytes. Re-read and verify the actual payload for uploads.
+    const matches = verified.get(assetIdentity(asset)) === asset.hash;
+    if (matches && available.has(asset.hash)) continue;
+    const bytes = foreign ? null : await storage.readSyncAsset(asset);
     if (bytes && await assetHash(bytes) === asset.hash) {
       if (!available.has(asset.hash)) {
         if (bytes.length > 10 * 1024 * 1024) throw new Error('A picture or audio file exceeds the 10 MB backup limit.');
         await accountRequest(session, `/assets/${asset.hash}`, { data: encode(bytes) }, signal); available.add(asset.hash);
       }
       // A native file may exist while its pronunciation index still points at a different take.
-      if (asset.kind === 'speech' && !local.some(item => item.key === asset.key && item.id === asset.id)) await storage.writeSyncAsset(asset, bytes);
+      if (asset.kind === 'speech' && !matches) {
+        await storage.writeSyncAsset(asset, bytes);
+        restoredSpeech?.add(asset.key!);
+      }
     } else {
       const response = await accountRequest(session, `/assets/${asset.hash}`, undefined, signal);
       if (typeof response.data !== 'string' || response.data.length > 14 * 1024 * 1024) throw new Error('A backup file could not be read.');
       const restored = decode(response.data);
       if (await assetHash(restored) !== asset.hash) throw new Error('A backup file failed verification. Please try syncing again.');
       await storage.writeSyncAsset(asset, restored);
+      if (asset.kind === 'speech') restoredSpeech?.add(asset.key!);
     }
   }
   const next = syncSnapshotSchema.parse({ revision: remote.revision, boards, assets });

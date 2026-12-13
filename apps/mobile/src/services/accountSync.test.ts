@@ -1,8 +1,8 @@
-/** @file Verifies origin-bound account requests, shared-device isolation, transfer integrity, complete backups, and retry-safe conflict copies. */
+/** @file Verifies origin-bound account requests, scoped speech refresh, single-pass unchanged assets, shared-device isolation, transfer integrity, complete backups, and retry-safe conflict copies. */
 
 import { beforeEach, expect, it, vi } from 'vitest';
 import { starterLibrary } from '../../../../tests/fixtures/library';
-import { type SyncSnapshot } from '@little-say/core';
+import { boardAssetKeys, syncSnapshotSchema, type SyncSnapshot } from '@little-say/core';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), read: vi.fn(), write: vi.fn(), audio: vi.fn(), pruneAssets: vi.fn(), prunePictures: vi.fn(), pruneSpeech: vi.fn() }));
 vi.mock('./firebaseAccount', () => ({ accountAuthHeaders: async () => ({ Authorization: 'Bearer native-token' }) }));
@@ -32,6 +32,35 @@ it('does not publish a backup when an asset upload fails', async () => {
   await expect(syncAccount(library, session, signal())).rejects.toThrow('Offline');
   expect(library).toEqual(before);
   expect(mocks.request.mock.calls.some(([, path, init]) => path === '/api/account/backup' && init.method === 'POST')).toBe(false);
+});
+
+it('reads an unchanged local asset only once and limits speech lookup to referenced keys', async () => {
+  const library = starterLibrary(), board = library.boards[0];
+  library.boards = [board];
+  board.tiles[0].illustration = { kind: 'photo', assetId: 'photo', zoom: 1, x: 0, y: 0 };
+  const hash = '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81';
+  mocks.read.mockResolvedValue(new Uint8Array([1, 2, 3]));
+  const snapshot = syncSnapshotSchema.parse({ revision: 1, boards: [board], assets: [{ kind: 'photo', id: 'photo', hash }] });
+  library.boards = structuredClone(snapshot.boards);
+  library.sync = { accountId: session.account.id, server: session.server, savedAt: new Date().toISOString(), snapshot };
+  mocks.request.mockResolvedValue(snapshot);
+  await syncAccount(library, session, signal());
+  expect(mocks.audio).toHaveBeenCalledExactlyOnceWith(boardAssetKeys([board]).speech);
+  expect(mocks.read).toHaveBeenCalledOnce();
+  expect(mocks.request).toHaveBeenCalledOnce();
+});
+
+it('reports only verified speech writes to the playback refresh', async () => {
+  const library = starterLibrary(), board = library.boards[0];
+  library.boards = [];
+  const key = [...boardAssetKeys([board]).speech][0];
+  const hash = '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81';
+  const snapshot = { revision: 1, boards: [board], assets: [{ kind: 'speech', key, id: hash, hash }] };
+  mocks.request.mockImplementation(async (_server, path) => path === '/api/account/backup' ? snapshot : { data: 'AQID' });
+  const keys = new Set<string>();
+  await syncAccount(library, session, signal(), keys);
+  expect(mocks.write).toHaveBeenCalledOnce();
+  expect(keys).toEqual(new Set([key]));
 });
 
 it('rejects corrupted remote bytes before writing files or accepting a backup', async () => {
