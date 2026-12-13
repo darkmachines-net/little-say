@@ -1,4 +1,4 @@
-/** @file Verifies Google/email entry, Settings identity/navigation guards, and passive status for queued account deletion. */
+/** @file Verifies privacy access, Google/email entry, Settings navigation guards and pending deletion status. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -21,7 +21,7 @@ vi.mock('./screenFocus', () => ({ useScreenFocus: () => null }));
 vi.mock('lucide-react-native/icons/arrow-left', () => ({ default: 'ArrowLeft' }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'SafeAreaProvider', SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 48, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('./Brand', () => ({ Brand: 'Brand', MountainMark: 'MountainMark' }));
-vi.mock('./components', () => ({ Button: 'Button', Field: 'Field', Notice: 'Notice' }));
+vi.mock('./components', () => ({ Button: 'Button', Field: 'Field', Notice: 'Notice', Sheet: 'Sheet' }));
 vi.mock('./account/ProviderSignInButton', () => ({ ProviderSignInButton: 'ProviderSignInButton' }));
 
 let screen: ReactTestRenderer | undefined;
@@ -44,14 +44,20 @@ async function mount(mode: AccountMode = null, controller = account) {
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('__DEV__', false); vi.clearAllMocks(); native.OS = 'android'; });
 afterEach(async () => { if (screen) await act(async () => screen!.unmount()); screen = undefined; vi.unstubAllGlobals(); });
 
-it.each(['ios', 'android', 'web'])('keeps three actions on the %s welcome', async platform => {
+it.each(['ios', 'android', 'web'])('offers privacy alongside the three account actions on %s', async platform => {
   native.OS = platform; await mount();
   expect(button('Continue without an account')).toBeUndefined();
   expect(button('Back')).toBeUndefined();
-  expect(buttons().map(buttonLabel)).toEqual(['Sign in with Google', 'Create Little Say account', 'Sign in with Email']);
+  expect(buttons().map(buttonLabel)).toEqual(['Sign in with Google', 'Create Little Say account', 'Sign in with Email', 'Privacy Policy']);
   expect(screen!.root.findAllByProps({ testID: 'app-header' })).toHaveLength(0);
   expect(screen!.root.findByProps({ accessibilityLabel: 'Little Say: Learn to Talk!' }).props.accessibilityRole).toBe('header');
   expect(prepare).toHaveBeenCalledOnce();
+  await act(async () => button('Privacy Policy').props.onPress());
+  expect(screen!.root.findByType('PrivacyPolicy' as any).props.showLinks).toBe(false);
+  await act(async () => screen!.root.findByType('Sheet' as any).props.onClose());
+  expect(screen!.root.findAllByType('PrivacyPolicy' as any)).toHaveLength(0);
+  expect(modeChange).not.toHaveBeenCalled();
+  expect(authenticate).not.toHaveBeenCalled();
   await act(async () => screen!.root.findByType('Modal' as any).props.onRequestClose());
   expect(close).not.toHaveBeenCalled();
   await act(async () => button('Sign in with Google').props.onPress());
@@ -68,6 +74,7 @@ it.each(['ios', 'android', 'web'])('keeps provider entry out of all email forms 
   expect(button('Create account').props.disabled).toBe(true);
   for (const mode of ['register', 'login', 'reset'] as const) {
     await act(async () => screen!.update(view(mode, account)));
+    expect(button('Privacy Policy').props.disabled).toBe(false);
     expect(button('Sign in with Google')).toBeUndefined();
     expect(button('Sign in with Apple')).toBeUndefined();
   }
@@ -83,12 +90,12 @@ it.each(['ios', 'android', 'web'])('gates welcome providers on %s by configurati
     for (const provider of providers) expect(provider.props.disabled || provider.props.busy).toBe(true);
   }
   await act(async () => screen!.update(view(null, { ...account, config: { ...account.config!, providers: ['password'] } })));
-  expect(buttons().map(buttonLabel)).toEqual(['Create Little Say account', 'Sign in with Email']);
+  expect(buttons().map(buttonLabel)).toEqual(['Create Little Say account', 'Sign in with Email', 'Privacy Policy']);
 });
 
 it('keeps Google available on iOS while Apple is not configured', async () => {
   native.OS = 'ios'; await mount(null, { ...account, config: { ...account.config!, providers: ['password', 'google.com'] } });
-  expect(buttons().map(buttonLabel)).toEqual(['Sign in with Google', 'Create Little Say account', 'Sign in with Email']);
+  expect(buttons().map(buttonLabel)).toEqual(['Sign in with Google', 'Create Little Say account', 'Sign in with Email', 'Privacy Policy']);
   await act(async () => button('Sign in with Google').props.onPress());
   expect(authenticate).toHaveBeenCalledWith('login', '', '', 'google.com');
 });

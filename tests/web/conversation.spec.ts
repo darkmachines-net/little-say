@@ -1,4 +1,4 @@
-/** @file Verifies AI input, grouped manual controls, automatic turns, Undo/Redo branching, save recovery, keyboard layouts, and dashboard return. */
+/** @file Verifies AI input and disclosure, manual controls, automatic turns, undo, save recovery and keyboard layouts. */
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { waitForAiTurn } from './boardEditor';
 import { mkdir } from 'node:fs/promises';
@@ -365,6 +365,7 @@ test('typing in a reduced phone viewport keeps the prompt, send control, and boa
     await input.fill('Make the cow say moo.\nKeep the sheep.\nUse short words.\nKeep their pictures.');
     await page.setViewportSize(size);
     await expect(input).toBeFocused();
+    await expect(page.getByText('Send shares chat and board text with OpenAI.', { exact: true })).toBeInViewport({ ratio: 1 });
     await expect(input).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId('editor-preview')).toBeInViewport({ ratio: 1 });

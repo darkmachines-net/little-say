@@ -1,4 +1,4 @@
-/** @file Owns card words, language-following choices, pictures, and default AI audio with device fallback. */
+/** @file Edits card words and pictures and explains photo backup and AI speech before use. */
 
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
@@ -81,6 +81,7 @@ export function TileEditor({ tile, board, playLanguages = [], editingLanguage = 
     {target && !translation && <Notice>No {languageName(target)} translation yet. Enter both fields, or close Languages to fill missing translations automatically.</Notice>}
     {stale && <Notice action={<Button kind="secondary" onPress={() => { if (target) { voiceOperation.current++; onStopPreview(); setDraft(current => editTileTranslation(current, target, {})); } }}>Use reviewed translation</Button>}>The original words changed. Your saved translation is kept below. Review it before using its audio.</Notice>}
     <View style={{ gap: 14 }}>
+      <Text style={styles.small}>Saved photos back up with a verified account. Little Say never sends them to OpenAI.</Text>
       <View testID="tile-photo-preview" style={{ width: photo ? Math.min(290, width - 100) : 150, height: photo ? Math.min(290, width - 100) + 56 : 150, alignSelf: 'center' }}><TileFace tile={voiceTile} size={photo ? 70 : 65} /></View>
       <View style={[styles.wrap, { justifyContent: 'center' }]}><Button kind="secondary" icon={ImagePlus} onPress={() => void attachPhoto()} busy={busy}>{photo ? 'Change photo' : 'Choose photo'}</Button>{photo && <Button kind="secondary" icon={Crop} disabled={busy} onPress={() => openCrop(photo)}>Adjust crop</Button>}<Button kind="ghost" disabled={busy} onPress={() => setShowEmoji(value => !value)}>{showEmoji ? 'Hide emoji' : 'Choose emoji'}</Button></View>
     </View>
@@ -100,7 +101,7 @@ export function TileEditor({ tile, board, playLanguages = [], editingLanguage = 
       {speechSource(settings, voiceTile.language) === 'ai' ? <>
       <Text style={styles.label}>Natural voice{target ? ` · ${languageName(target)}` : ''}</Text>
       <Text accessibilityLiveRegion="polite" style={styles.small}>{stale ? 'Review the saved translation before preparing audio.' : !voiceReady && target ? 'Add both translated fields to prepare audio.' : speech.state === 'preparing' ? (speech.asset ? 'Preparing a fresh take. Your current audio is still available.' : 'Preparing AI audio… You can save the tile and keep going.') : speech.asset ? 'AI-generated voice saved on this device for offline play.' : 'Using the device voice until AI audio is ready.'}</Text>
-      <Text style={styles.small}>{target ? `Uses the ${languageName(target)} spoken words.` : 'Uses “What it says” and the original language.'}</Text>
+      <Text style={styles.small}>Little Say can automatically send {target ? `the ${languageName(target)} spoken words` : '“What it says” and the original language'} to OpenAI for speech. Matching words can reuse the same audio across accounts.</Text>
       <Button kind="secondary" icon={Volume2} disabled={!voiceReady} busy={voiceReady && speech.state === 'preparing'} onPress={() => {
         setError('');
         const attempt = voiceOperation.current;

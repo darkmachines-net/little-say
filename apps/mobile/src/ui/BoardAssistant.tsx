@@ -1,4 +1,4 @@
-/** @file Keeps the prompt row fixed while AI progress, retry timing, and recovery controls scroll above it. */
+/** @file Keeps the prompt, OpenAI disclosure and Send action visible below scrolling AI feedback. */
 
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, ScrollView, Text, TextInput, View, type TextInputInstance } from 'react-native';
@@ -26,7 +26,8 @@ export function BoardAssistant({ assistant, disabled = false, compact = false, m
   const finishTyping = () => { input.current?.blur(); Keyboard.dismiss(); onFocusChange?.(false); };
   const context = Boolean(selected || assistant.reply || assistant.busy || assistant.error || assistant.admission || assistant.mergeError || assistant.suggestion || assistant.progress || assistant.translations.length);
   const padding = compact ? 8 : 12;
-  const inputHeight = Math.min(compact ? 86 : 110, Math.max(50, (maxHeight ?? 200) - padding * 2 - 2 - (context ? compact ? 6 : 10 : 0)));
+  const gap = compact ? 6 : 10;
+  const inputHeight = Math.min(compact ? 86 : 110, Math.max(50, (maxHeight ?? 200) - padding * 2 - 2 - styles.small.lineHeight - gap - (context ? gap : 0)));
   return <View testID="board-assistant" style={{ backgroundColor: theme.surface, borderRadius: 18, padding: compact ? 8 : 12, gap: compact ? 6 : 10, borderWidth: 1, borderColor: theme.line, maxHeight }}>
     {context && <ScrollView testID="assistant-context" keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: compact ? 6 : 10 }}>
     {selected && <View style={[styles.row, { justifyContent: 'space-between' }]}><Text style={styles.small}>{selected.label}</Text><Button compact kind="ghost" icon={X} accessibilityLabel="Apply AI request to the whole board" onPress={() => assistant.setScope(null)} /></View>}
@@ -47,7 +48,8 @@ export function BoardAssistant({ assistant, disabled = false, compact = false, m
     {assistant.translations.length > 0 && <Button compact kind="secondary" disabled={busy || Boolean(assistant.suggestion)} onPress={() => setTranslations(true)}>Review translation replacements</Button>}
     {!busy && Boolean(assistant.progress) && <Text testID="picture-summary" style={styles.small}>{assistant.progress}</Text>}
     </ScrollView>}
-    <View style={[styles.row, { alignItems: 'flex-end', flexShrink: 0, gap: compact ? 6 : 10 }]}>
+    <Text style={styles.small}>Send shares chat and board text with OpenAI.</Text>
+    <View style={[styles.row, { alignItems: 'flex-end', flexShrink: 0, gap }]}>
       <TextInput ref={input} accessibilityLabel="Message to AI" accessibilityHint="Type or use your keyboard’s dictation, then send." value={assistant.prompt} onChangeText={assistant.setPrompt} onFocus={() => onFocusChange?.(true)} onBlur={() => onFocusChange?.(false)} editable={!disabled && assistant.busy !== 'save'} multiline maxLength={3800} placeholder={selected ? 'Change this card, e.g. “Say moo twice”' : assistant.preview.tiles.length ? 'Ask for a change, e.g. “Add a water card”' : 'Describe a board, e.g. “Six farm animals”'} placeholderTextColor={theme.muted} style={{ flex: 1, color: theme.ink, fontSize: 16, minHeight: Math.min(58, inputHeight), maxHeight: inputHeight, padding: 4, textAlignVertical: 'top' }} />
       {compact && <Button compact kind="ghost" icon={KeyboardIcon} accessibilityLabel="Done typing" onPress={finishTyping} />}
       {assistant.busy === 'generate' ? <Button compact kind="secondary" icon={Square} accessibilityLabel="Stop request" onPress={() => void assistant.stop()} /> : <Button compact icon={ArrowUp} accessibilityLabel="Send message" disabled={disabled || busy || assistant.retrySeconds > 0 || Boolean(assistant.suggestion) || !assistant.prompt.trim()} onPress={() => { finishTyping(); void assistant.generate(); }} />}

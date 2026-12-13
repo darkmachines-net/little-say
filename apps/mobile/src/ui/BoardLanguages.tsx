@@ -1,4 +1,4 @@
-/** @file Selects a nonempty set of user languages for board play; closing delegates missing-translation preparation. */
+/** @file Selects board languages and explains automatic translation before the sheet closes. */
 
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -36,7 +36,7 @@ export function BoardLanguages({ board, settings, onManageLanguages, onChange, o
         <View style={{ width: 24, height: 24, borderWidth: 1, borderColor: contains(tag) ? theme.accent : theme.line, borderRadius: 6, backgroundColor: contains(tag) ? theme.accent : theme.surface, alignItems: 'center', justifyContent: 'center' }}>{contains(tag) && <Check size={17} color={theme.surface} accessible={false} />}</View>
       </Pressable>)}
     </View>
-    <Text style={styles.small}>{settings.aiConsent ? 'Missing translations are added automatically when you close.' : 'Uses OpenAI to add missing translations when you close.'}</Text>
+    <Text style={styles.small}>When you close, Little Say sends card text and languages to OpenAI for missing translations.</Text>
     <Button kind="ghost" onPress={() => finish(onManageLanguages)}>Manage your languages in Settings</Button>
   </Sheet>;
 }

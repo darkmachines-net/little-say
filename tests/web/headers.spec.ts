@@ -1,4 +1,4 @@
-/** @file Verifies open-canvas welcome actions and responsive route headers, Settings navigation, accessible touch targets, and separate full-screen play. */
+/** @file Verifies welcome actions, offline privacy access, responsive headers, navigation and full-screen play. */
 
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -102,6 +102,38 @@ for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 844 }
     await expect(page.getByTestId('board-back')).toBeVisible();
   });
 }
+
+test('privacy opens offline before sign-in and preserves the email form', async ({ page, context }) => {
+  await mkdir('artifacts/screenshots', { recursive: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/app');
+  const privacy = page.getByRole('button', { name: 'Privacy Policy', exact: true });
+  await expect(privacy).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Sign in with Email' })).toBeEnabled();
+  await page.screenshot({ path: 'artifacts/screenshots/privacy-welcome.png', animations: 'disabled' });
+  await context.setOffline(true);
+  for (const width of [390, 820]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1024 });
+    await privacy.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Privacy Policy', exact: true })).toBeInViewport();
+    await expect(page.getByText(/never sends personal photo images to OpenAI/)).toBeVisible();
+    await expect(page.getByText(/Unsynced changes can be lost/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'OpenAI data policy' })).toHaveCount(0);
+    await page.screenshot({ path: `artifacts/screenshots/privacy-${width}.png`, animations: 'disabled' });
+    const deletion = page.getByText(/Access to backups stops/);
+    await deletion.scrollIntoViewIfNeeded();
+    await expect(deletion).toBeInViewport({ ratio: 1 });
+    await page.getByRole('button', { name: 'Close Privacy Policy' }).click();
+    if (width === 390) {
+      await page.getByRole('button', { name: 'Sign in with Email' }).click();
+      await page.getByLabel('Email', { exact: true }).fill('parent@example.test');
+    }
+  }
+  await expect(page.getByLabel('Email', { exact: true })).toHaveValue('parent@example.test');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByTestId('account-welcome')).toBeVisible();
+});
 
 test('welcome anchors account actions below its artwork while forms and setup keep compact route headers', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
