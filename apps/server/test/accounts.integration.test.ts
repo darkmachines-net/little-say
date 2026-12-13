@@ -1,4 +1,4 @@
-/** @file Exercises atomic account registration and queued deletion, real Postgres backups, quotas, isolation, and deletion retries. */
+/** @file Exercises atomic cookie rotation and account registration and queued deletion, real Postgres backups, quotas, isolation, and deletion retries. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
@@ -91,6 +91,21 @@ it('persists deletion intent, blocks access immediately, retries failure, and re
   expect((await db.pool.query('SELECT completed FROM account_deletions')).rows[0].completed).toBe(true);
   await expect(db.accounts.provision(who)).rejects.toMatchObject({ statusCode: 410 });
 });
+it('consumes a pre-login binding only once and validates browser mutations in one read', async () => {
+  const { accounts, pool } = await fixture();
+  const account = await accounts.provision(identity('browser'));
+  const prior = await accounts.browserSession('');
+  const rotate = () => accounts.issueCookie(account, 'token', Date.now() / 1000 + 60, prior.cookie);
+  const results = await Promise.allSettled([rotate(), rotate()]);
+  expect(results.filter(result => result.status === 'rejected')).toMatchObject([{ reason: { statusCode: 403 } }]);
+  const login = results.find(result => result.status === 'fulfilled')!.value;
+  const query = vi.spyOn(pool, 'query');
+  expect(await accounts.checkCookie(login, { csrf: prior.csrf })).toBe('token');
+  expect(query).toHaveBeenCalledTimes(1);
+  await expect(accounts.checkCookie(login, { csrf: undefined })).rejects.toMatchObject({ statusCode: 403 });
+  await expect(accounts.checkCsrf(prior.cookie, prior.csrf)).rejects.toMatchObject({ statusCode: 403 });
+});
+
 it('revokes only the selected browser cookie and expires its revocation record', async () => {
   const { accounts, pool } = await fixture();
   const account = await accounts.provision(identity('browser'));

@@ -1,4 +1,4 @@
-/** @file Provisions account starter boards and persists Firebase owners, sessions, and quota-limited backups in PostgreSQL. */
+/** @file Provisions account starter boards and persists Firebase owners, atomic browser sessions, and quota-limited backups in PostgreSQL. */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { type Pool, type PoolClient } from 'pg';
 import { type Account, type SyncSnapshot, createStarterBoards, mergeAssets, syncSnapshotSchema } from '@little-say/core';
@@ -65,15 +65,21 @@ export class Accounts {
   /** Rotate an opaque browser login while retaining the explicitly validated pre-login CSRF token. */
   async issueCookie(account: Account, token: string, expires: number, previous = '') {
     const device = randomBytes(32).toString('hex');
-    const csrf = (await this.browserSession(previous)).csrf;
-    await this.pool.query('INSERT INTO web_sessions(hash,csrf,token,account_id,expires) VALUES($1,$2,$3,$4,to_timestamp($5))', [digest(device), csrf, token, account.id, expires]);
-    if (previous) await this.pool.query('DELETE FROM web_sessions WHERE hash=$1', [digest(previous)]);
+    const result = await this.pool.query(`WITH prior AS (
+      DELETE FROM web_sessions WHERE hash=$1 AND expires>now() RETURNING csrf
+    ) INSERT INTO web_sessions(hash,csrf,token,account_id,expires)
+      SELECT $2,csrf,$3,$4::uuid,to_timestamp($5) FROM prior
+      UNION ALL SELECT $2,$6,$3,$4::uuid,to_timestamp($5) WHERE $1 IS NULL`,
+    [previous ? digest(previous) : null, digest(device), token, account.id, expires, randomBytes(32).toString('hex')]);
+    if (!result.rowCount) throw new AccountError('Refresh the account panel and try again.', 403);
     return device;
   }
 
-  /** Open one opaque login before Firebase verifies the stored session token and account revocation. */
-  async checkCookie(cookie: string) {
-    const row = /^[a-f0-9]{64}$/.test(cookie) && (await this.pool.query('SELECT token FROM web_sessions WHERE hash=$1 AND expires>now() AND account_id IS NOT NULL', [digest(cookie)])).rows[0];
+  /** Read the session once, requiring a matching CSRF header for mutations before Firebase verification. */
+  async checkCookie(cookie: string, mutation?: { csrf: unknown }) {
+    const row = /^[a-f0-9]{64}$/.test(cookie) ? (await this.pool.query(
+      'SELECT CASE WHEN account_id IS NOT NULL THEN token END AS token,csrf FROM web_sessions WHERE hash=$1 AND expires>now()', [digest(cookie)])).rows[0] : undefined;
+    if (mutation) this.validateCsrf(row?.csrf, mutation.csrf);
     if (!row?.token) throw new AccountError('Sign in again to sync.', 401);
     return row.token as string;
   }
@@ -94,8 +100,12 @@ export class Accounts {
 
   /** Validate a header against the server-side session token without issuing or rotating a binding. */
   async checkCsrf(cookie: string, header: unknown) {
-    const row = /^[a-f0-9]{64}$/.test(cookie) && (await this.pool.query('SELECT csrf FROM web_sessions WHERE hash=$1 AND expires>now()', [digest(cookie)])).rows[0];
-    if (!row || typeof header !== 'string' || !/^[a-f0-9]{64}$/.test(header) || !timingSafeEqual(Buffer.from(row.csrf), Buffer.from(header))) throw new AccountError('Refresh the account panel and try again.', 403);
+    const row = /^[a-f0-9]{64}$/.test(cookie) ? (await this.pool.query('SELECT csrf FROM web_sessions WHERE hash=$1 AND expires>now()', [digest(cookie)])).rows[0] : undefined;
+    this.validateCsrf(row?.csrf, header);
+  }
+
+  private validateCsrf(expected: string | undefined, header: unknown) {
+    if (!expected || typeof header !== 'string' || !/^[a-f0-9]{64}$/.test(header) || !timingSafeEqual(Buffer.from(expected), Buffer.from(header))) throw new AccountError('Refresh the account panel and try again.', 403);
   }
 
   /** Return the latest acknowledged snapshot; a deleting account cannot read or publish backups. */
@@ -110,9 +120,12 @@ export class Accounts {
     if (!bytes.length || bytes.length > MAX_ASSET_BYTES || digest(bytes) !== hash) throw new AccountError('The asset is too large or failed its integrity check.', 400);
     await transaction(this.pool, async db => {
       await this.lock(db, account.id);
-      if ((await db.query('SELECT 1 FROM account_assets WHERE account_id=$1 AND hash=$2', [account.id, hash])).rowCount) return;
-      const used = await db.query('SELECT COALESCE(SUM(octet_length(bytes)),0) AS size FROM account_assets WHERE account_id=$1', [account.id]);
-      if (Number(used.rows[0].size) + bytes.length > this.quota) throw new AccountError('This account has reached its 256 MB backup limit.', 413);
+      const { rows: [usage] } = await db.query<{ size: string | null }>(`
+        SELECT CASE WHEN EXISTS(SELECT 1 FROM account_assets WHERE account_id=$1 AND hash=$2)
+          THEN NULL ELSE (SELECT COALESCE(SUM(octet_length(bytes)),0) FROM account_assets WHERE account_id=$1)
+        END AS size`, [account.id, hash]);
+      if (usage.size === null) return;
+      if (Number(usage.size) + bytes.length > this.quota) throw new AccountError('This account has reached its 256 MB backup limit.', 413);
       await db.query('INSERT INTO account_assets VALUES($1,$2,$3)', [account.id, hash, bytes]);
     });
   }
@@ -133,8 +146,10 @@ export class Accounts {
       try { mergeAssets(snapshot.boards, [], [], snapshot.assets); }
       catch { throw new AccountError('The backup is missing a board picture.', 400); }
       const hashes = [...new Set(snapshot.assets.map(asset => asset.hash))];
-      const found = await db.query('SELECT hash FROM account_assets WHERE account_id=$1 AND hash=ANY($2::text[])', [account.id, hashes]);
-      if (found.rowCount !== hashes.length) throw new AccountError('Finish uploading the backup assets before saving.', 400);
+      if (hashes.length) {
+        const found = await db.query('SELECT count(*)::integer AS count FROM account_assets WHERE account_id=$1 AND hash=ANY($2::text[])', [account.id, hashes]);
+        if (found.rows[0].count !== hashes.length) throw new AccountError('Finish uploading the backup assets before saving.', 400);
+      }
       await db.query('UPDATE account_snapshots SET revision=revision+1,boards=$2,assets=$3 WHERE account_id=$1', [account.id, JSON.stringify(snapshot.boards), JSON.stringify(snapshot.assets)]);
       return { ...snapshot, revision: snapshot.revision + 1 };
     });
@@ -144,8 +159,7 @@ export class Accounts {
   async requestDeletion(account: Account, identity: Identity) {
     await transaction(this.pool, async db => {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [identity.project + ':' + identity.uid]);
-      if (!(await db.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE', [account.id])).rowCount) throw new AccountError('Account is already deleted.', 410);
-      await db.query('UPDATE accounts SET deleting=true WHERE id=$1', [account.id]);
+      if (!(await db.query('UPDATE accounts SET deleting=true WHERE id=$1', [account.id])).rowCount) throw new AccountError('Account is already deleted.', 410);
       await db.query('INSERT INTO account_deletions(firebase_project,firebase_uid,account_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [identity.project, identity.uid, account.id]);
     });
   }
