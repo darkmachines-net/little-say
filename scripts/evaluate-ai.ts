@@ -1,16 +1,15 @@
 /**
- * @file Runs billable AI proposal evaluations for multilingual boards and prints results and timing
+ * @file Runs billable AI board evaluations for multilingual boards and prints results and timing
  * to standard output. `npm run eval:ai -- --prepared` exercises combined drafting with picture concepts
  * and its conversational refinements; omitting the flag exercises the original proposal protocol.
  */
 
 import { starterLibrary } from '../tests/fixtures/library';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
 import { loadDevelopmentEnv, withDevelopmentApiKey } from './dev-config';
 import { openAIProvider } from '../apps/server/src/provider';
-import { boardContext, starterBoard, starterPrompt, validateGeneratedBoard, type GeneratedBoard, type ProposalRequest } from '@little-say/core';
+import { boardContext, validateGeneratedBoard, type GeneratedBoard, type ProposalRequest } from '@little-say/core';
 const env = await withDevelopmentApiKey(await loadDevelopmentEnv(fileURLToPath(new URL('../', import.meta.url))));
 const prepared = process.argv.includes('--prepared');
 const provider = openAIProvider(env, event => console.log(JSON.stringify({ service: 'boards', ...event })));
@@ -29,7 +28,6 @@ const fixtures: { name: string; request: ProposalRequest; check: (value: Generat
   { name: 'Conversation retains prior edits and original photo references', request: { prompt: 'Replace Horse with Goat. Keep everything else unchanged.', board: { ...boardContext(farm), tiles: boardContext(farm).tiles.map((t, i) => i === 0 ? { ...t, hasPhoto: true, emoji: null } : t) } }, check: value => value.tiles.some(t => t.label.toLowerCase() === 'goat' && t.existingId === null), followups: [
     { prompt: 'Now rename the board to Our farm and make the new goat blue. Leave everything else alone.', check: value => value.title === 'Our farm' && value.tiles.length === 6 && value.tiles.some(t => t.label.toLowerCase() === 'goat' && t.existingId === null && t.color === 'sky') && farm.tiles.filter(t => t.label !== 'Horse').every(old => value.tiles.some(t => t.existingId === old.id && t.label === old.label && t.speech === old.speech && t.language === old.language)) },
   ] },
-  ...(['farm', 'family'] as const).map(topic => ({ name: `First-time setup ${topic} board`, request: { prompt: starterPrompt(topic), board: null, languageProfile }, check: (value: GeneratedBoard) => { starterBoard({ boardId: null, baseRevision: null, proposal: value }, languageProfile, randomUUID); return true; } })),
   { name: 'Device profile defaults to French with Spanish translations', request: { prompt: 'Create exactly two cards: apple and pear.', board: null, languageProfile }, check: value => value.tiles.length === 2 && JSON.stringify(value.playLanguages) === JSON.stringify(['fr-FR', 'es-ES']) && value.tiles.every(tile => tile.language === 'fr-FR' && tile.languageMode === 'board' && tile.translations?.some(t => t.language === 'es-ES')) },
   { name: 'Explicit language overrides the device profile', request: { prompt: 'Create exactly two animal cards in German only: cat and dog. No language switching.', board: null, languageProfile }, check: value => value.tiles.length === 2 && value.tiles.every(tile => tile.language.startsWith('de') && tile.languageMode === 'fixed' && !tile.translations?.length) && (value.playLanguages ?? []).every(tag => tag.startsWith('de')) },
   { name: 'Six farm tiles, explicit items', request: { prompt: 'Create six farm animal tiles including cow, sheep, and horse.', board: null }, check: value => value.tiles.length === 6 && ['cow', 'sheep', 'horse'].every(word => value.tiles.some(t => t.label.toLowerCase() === word)) },

@@ -1,10 +1,10 @@
-/** @file Loads server-only JSON prompts into source execution and the self-contained Node ESM bundle. */
+/** @file Loads model instructions and validates server templates for board, color illustration and speech requests. */
 
 import board from '../../../prompts/server/board.json' with { type: 'json' };
 import pictures from '../../../prompts/server/pictures.json' with { type: 'json' };
 import speech from '../../../prompts/server/speech.json' with { type: 'json' };
 import preparation from '../../../prompts/server/preparation.json' with { type: 'json' };
-import { loadPromptResource, loadPromptTemplate } from '../../../packages/core/src/promptResources';
+import { loadPromptResource, loadPromptTemplate } from './prompt-resources';
 import { type PictureConcept } from '@little-say/core';
 
 export const boardPrompts = loadPromptResource(board, ['instructions', 'pictures', 'translation'], 'server/board');

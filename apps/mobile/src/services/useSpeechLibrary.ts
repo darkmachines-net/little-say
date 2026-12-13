@@ -1,4 +1,4 @@
-/** @file Plans audio for effective languages and refreshes queue feedback on cooldown and connectivity changes. */
+/** @file Prepares speech for signed-in boards and resumes pending work after cooldown or reconnection. */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -8,7 +8,7 @@ import { SpeechAdmissionError, apiFetch, backendUrl } from './api';
 import { SpeechLibrary } from './speechLibrary';
 
 /**
- * Prepare missing clips only for languages using AI speech, independent of legacy AI consent.
+ * Prepare missing clips for AI speech as soon as the authenticated library is available.
  * Resolve effective user and board languages, resume rejected admissions after their cooldown, and
  * defer submissions while the browser is offline. Dispose of pending automatic jobs on unmount.
  */
@@ -34,8 +34,8 @@ export function useSpeechLibrary(library: Library | null) {
   useSyncExternalStore(speech.subscribe, speech.snapshot, speech.snapshot);
   useEffect(() => () => { void speech.prepare([], ''); }, [speech]);
   useEffect(() => {
-    if (!library || library.setup) {
-      void speech.prepare([], library?.settings.backendUrl ?? ''); return;
+    if (!library) {
+      void speech.prepare([], ''); return;
     }
     const prepare = () => { void speech.prepare(library.boards.flatMap(board => boardAudioTiles(boardWithProfileLanguages(board, library.settings))).filter(tile => speechSource(library.settings, tile.language) === 'ai'), library.settings.backendUrl); };
     prepare();

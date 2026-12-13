@@ -1,12 +1,17 @@
-/** @file Verifies the three-language profile cap, lossless legacy board migration, playback subsets, and generation preferences. */
+/** @file Checks fresh library defaults, profile limits, language retention and AI request preferences. */
 
 import { starterLibrary } from '../../../tests/fixtures/library';
 import { describe, expect, it } from 'vitest';
-import { initialLanguageProfile, getLanguageProfile, newTileLanguage, profileLanguages, boardPlayLanguages, boardWithProfileLanguages } from './languageProfile';
+import { newLibrary, initialLanguageProfile, getLanguageProfile, newTileLanguage, profileLanguages, boardPlayLanguages, boardWithProfileLanguages } from './languageProfile';
 import { languageProfileSchema, librarySchema, migrateLibrary, proposalRequestSchema, tileSource } from './schema';
 
 const profile = { languages: ['es-ES', 'fr-FR'], defaultLanguage: 'fr-FR' };
 describe('device language preferences', () => {
+  it('opens a fresh device with its local language and leaves boards to account entry', () => {
+    const library = newLibrary('fr-ca');
+    expect(library).toEqual({ version: 2, boards: [], settings: { backendUrl: '', voices: {}, voiceSources: {}, autoSpeech: true, activeBoardId: null, aiConsent: false, languageProfile: { languages: ['fr-CA'], defaultLanguage: 'fr-CA' } } });
+    expect(migrateLibrary(library)).toEqual(library);
+  });
   it('starts with the device locale and accepts regional and custom languages', () => {
     expect(initialLanguageProfile('es-mx')).toEqual({ languages: ['es-MX'], defaultLanguage: 'es-MX' });
     expect(initialLanguageProfile('invalid_tag')).toEqual(initialLanguageProfile());
@@ -36,7 +41,6 @@ describe('device language preferences', () => {
       const defaultLanguage = languages.at(-1)!;
       library.settings.languageProfile = { languages, defaultLanguage };
       library.settings.boardLanguages = { [library.boards[0].id]: 'es-ES' };
-      library.settings.voices = { 'es-ES': 'saved-voice' };
       const board = library.boards[0];
       board.playLanguages = languages;
       board.playLanguageSubset = languages;

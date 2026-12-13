@@ -1,10 +1,10 @@
-/** @file Creates existing verified emulator accounts with empty backups and waits for Home entry through the real sign-in flow. */
+/** @file Creates verified emulator accounts with empty backups and waits for signed-in Home and durable sync. */
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { expect, type Page } from '@playwright/test';
 
-/** Create an existing verified account with an empty backup on the owned loopback services, preserving legacy-device setup fixtures. */
+/** Create an existing verified account with an empty backup on the owned loopback services. */
 export async function createTestAccount() {
   if (!/^127\.0\.0\.1:\d+$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST || '')) throw new Error('Browser fixtures require the owned loopback Auth emulator.');
   const app = initializeApp({ projectId: 'demo-little-say' }, randomUUID());
@@ -25,7 +25,7 @@ export async function createTestAccount() {
   return credentials;
 }
 
-/** Sign in through the app, assert automatic Home navigation, and await persisted sync before testing setup or cached boards. */
+/** Sign in through the app and wait for the initial sync to finish on Home before using the library. */
 export async function openSignedInApp(page: Page) {
   const credentials = await createTestAccount();
   await page.goto('/app/account/login');

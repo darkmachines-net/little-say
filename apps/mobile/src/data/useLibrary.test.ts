@@ -1,9 +1,9 @@
-/** @file Verifies serialized saves, optimistic retry, durable commit visibility, and creation-draft asset retention. */
+/** @file Verifies one initial write, serialized saves, optimistic retry, durable commits and draft asset retention. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { defaultPicturePolicy, migrateDeviceSettings, type Library } from '@little-say/core';
+import { type Library } from '@little-say/core';
 import { starterLibrary } from '../../../../tests/fixtures/library';
 import { useLibrary } from './useLibrary';
 
@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(async () => { if (screen) await act(async () => screen!.unmount()); screen = undefined; vi.unstubAllGlobals(); });
 
-async function open(library = migrateDeviceSettings(starterLibrary())) {
+async function open(library: Library | null = starterLibrary()) {
   storage.loadLibrary.mockResolvedValue(library);
   function Harness() { store = useLibrary(); return null; }
   await act(async () => { screen = create(React.createElement(Harness)); });
@@ -33,15 +33,24 @@ function pendingWrite() {
   return { promise, resolve, reject };
 }
 
-it('retains downloaded creation pictures on restart alongside saved board media', async () => {
+it('writes a fresh device library only once', async () => {
+  await open(null);
+  expect(storage.saveLibrary).toHaveBeenCalledOnce();
+  expect(storage.saveLibrary).toHaveBeenCalledWith(store.library);
+  expect(store.library?.boards).toEqual([]);
+  expect(store.library?.settings.languageProfile?.defaultLanguage).toBe(Intl.DateTimeFormat().resolvedOptions().locale);
+});
+
+it('retains pictures referenced only by a saved creation preview', async () => {
   const id = 'a'.repeat(64);
-  const illustration = { kind: 'generated' as const, assetId: id, style: 'color' as const, description: 'A cow', model: 'fixture' };
-  const library: Library = { ...starterLibrary(), boardCreationDraft: {
-    prompt: '', history: [{ prompt: 'Cow', reply: 'A cow board.' }], clarifying: false, picturePolicy: defaultPicturePolicy,
-    draft: { boardId: null, baseRevision: null, proposal: { title: 'Cow', explanation: 'A cow board.', needsClarification: false, tiles: [{ existingId: null, label: 'Cow', speech: 'Cow', language: 'en-US', emoji: '🐄', color: 'sage' }] }, pictures: [{ index: 0, illustration }] },
-  } };
+  const library = starterLibrary();
+  const board = { ...library.boards[0], id: 'draft' };
+  board.tiles[0].illustration = { kind: 'generated', assetId: id, style: 'color', description: 'A cow', model: 'fixture' };
+  const base = { ...board, tiles: [] };
+  library.boards = [];
+  library.creationDraft = { board: base, prompt: '', suggestion: { base, board } };
   await open(library);
-  expect(store.library?.boardCreationDraft?.draft?.pictures).toEqual([{ index: 0, illustration }]);
+  expect(storage.saveLibrary).not.toHaveBeenCalled();
   expect(storage.prunePictures).toHaveBeenCalledWith(new Set([id]));
   expect(store.loadError).toBe('');
 });
@@ -94,7 +103,7 @@ it('composes durable commits at execution time and publishes only successful sav
   await act(async () => { pending.resolve(); await first; await second; });
   expect(store.library?.favoriteBoardIds).toEqual(['first', 'second']);
   storage.saveLibrary.mockRejectedValueOnce(new Error('Storage full'));
-  await act(async () => { await expect(store.commit(append('failed'), 'Try saving again.')).rejects.toThrow(); });
+  await act(async () => { await expect(store.commit(append('failed'))).rejects.toThrow(); });
   expect(store.library?.favoriteBoardIds).toEqual(['first', 'second']);
-  expect(store.error).toBe('Try saving again.');
+  expect(store.error).toContain('Changes could not be saved');
 });

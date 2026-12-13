@@ -1,4 +1,4 @@
-/** @file Defines persisted library ownership and AI payload schemas, including backward-compatible parsing and revision-safe proposals. */
+/** @file Validates libraries, saved board revisions and the combined word and picture preparation contract. */
 
 import { z } from 'zod';
 import { MAX_PHOTO_ZOOM } from './photo';
@@ -65,13 +65,6 @@ const settingsSchema = z.object({
   autoImages: z.boolean().optional(),
   boardLanguages: z.record(z.string(), languageSchema).optional(),
   languageProfile: languageProfileSchema.optional(),
-});
-const starterTopicSchema = z.enum(['farm', 'everyday', 'family']);
-export type StarterTopic = z.infer<typeof starterTopicSchema>;
-export const starterTopicsSchema = z.array(starterTopicSchema).min(1).max(3).refine(topics => new Set(topics).size === topics.length);
-const setupSchema = z.object({
-  stage: z.enum(['languages', 'boards']), topics: starterTopicsSchema,
-  drafts: z.array(z.object({ topic: starterTopicSchema, board: boardSchema })).max(3).refine(drafts => new Set(drafts.map(draft => draft.topic)).size === drafts.length),
 });
 export const syncAssetSchema = z.object({
   kind: z.enum(['photo', 'picture', 'speech']),
@@ -148,23 +141,8 @@ const creationDraftSchema = z.object({
   history: z.array(conversationTurnSchema).max(MAX_AI_TURNS).optional(), reply: z.string().max(1000).optional(),
 });
 export type CreationDraft = z.infer<typeof creationDraftSchema>;
-// Creation drafts are device-local and written only after Save draft. Active provider operations
-// are never restored; downloaded pictures and the last completed conversation remain usable.
-export const boardCreationDraftSchema = z.object({
-  prompt: z.string().max(4000), history: z.array(conversationTurnSchema).max(MAX_AI_TURNS),
-  draft: proposalSchema.omit({ preparation: true, speech: true, timing: true }).nullable(),
-  picturePolicy: picturePolicySchema, clarifying: z.boolean(),
-}).refine(value => Boolean(value.prompt.trim() || value.history.length || value.draft), 'There is no draft progress to save.')
-  .superRefine((value, ctx) => {
-    if (!value.draft) return;
-    try {
-      if (value.draft.boardId !== null || value.draft.baseRevision !== null || value.draft.proposal.needsClarification) throw new Error('Expected a new board draft.');
-      validateGeneratedBoard(value.draft.proposal, null);
-    } catch { ctx.addIssue({ code: 'custom', message: 'The saved creation draft is invalid.', path: ['draft'] }); }
-  });
 export const librarySchema = z.object({
-  version: z.literal(2), boards: z.array(boardSchema), settings: settingsSchema, setup: setupSchema.optional(),
-  boardCreationDraft: boardCreationDraftSchema.optional(),
+  version: z.literal(2), boards: z.array(boardSchema), settings: settingsSchema,
   creationDraft: creationDraftSchema.optional(),
   // Device usage belongs outside board content, revisions, AI requests, and undo.
   boardLastPlayedAt: z.record(z.string(), z.number().int().nonnegative()).optional(),

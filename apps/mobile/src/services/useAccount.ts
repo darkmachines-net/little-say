@@ -1,4 +1,4 @@
-/** @file Isolates local libraries at sign-in and coordinates starter boards, backups, scoped speech restoration and throttled refresh. */
+/** @file Installs new-account boards before sign-in completes and coordinates account ownership, sync and speech restoration. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -17,9 +17,7 @@ function clearAccountLibrary(local: Library): Library {
   return {
     ...local,
     boards: [],
-    setup: undefined,
     creationDraft: undefined,
-    boardCreationDraft: undefined,
     boardLastPlayedAt: {},
     favoriteBoardIds: [],
     sync: undefined, pendingOwner: undefined, mediaResetPending: true,
@@ -28,8 +26,8 @@ function clearAccountLibrary(local: Library): Library {
 }
 
 /**
- * Bind local edits to their owner, require reauthentication after a session/library mismatch,
- * and install starters before entering Home. Restore sign-in and empty libraries,
+ * Bind edits to their owner, require reauthentication after an account or backend change,
+ * and save starter snapshots before entering Home. Restore sign-in and empty libraries,
  * promptly back up edits, and check unchanged libraries at most
  * every 15 minutes after success. Manual refresh bypasses that interval; failures retry while active.
  * Pass restored speech keys to the playback refresh after durable sync. Account switches reset all clips.
@@ -101,7 +99,7 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
           throw new Error('The account changed during backup. Sign in again.');
         }
         const boards = mergeBoards(start.boards, local.boards, snapshot.boards, () => Crypto.randomUUID());
-        return { ...local, boards, ...(boards.length ? { setup: undefined } : {}),
+        return { ...local, boards,
           sync: nextSync, pendingOwner: undefined,
           settings: { ...local.settings, activeBoardId: boards.some(board => board.id === local.settings.activeBoardId) ? local.settings.activeBoardId : null } };
       });
@@ -163,7 +161,7 @@ export function useAccount(store: ReturnType<typeof useLibrary>, canSync: boolea
       // This acknowledgement also remembers local deletions before email verification. A repeated
       // login must not reinstall starters or replace newer edits with the initial server snapshot.
       if (local.sync?.accountId === value.account.id && local.sync.server === value.server) return local;
-      return { ...local, setup: undefined, pendingOwner: undefined,
+      return { ...local, pendingOwner: undefined,
         boards: mergeBoards([], local.boards, starterSnapshot.boards, () => Crypto.randomUUID()),
         sync: { accountId: value.account.id, server: value.server, snapshot: starterSnapshot, savedAt: new Date().toISOString() } };
     });

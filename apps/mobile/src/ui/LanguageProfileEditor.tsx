@@ -1,4 +1,4 @@
-/** @file Edits a capped shared language profile with inline search, explicit removal mode, and one default selector. */
+/** @file Edits the language profile in Settings with search, explicit removal and a default selector. */
 
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -10,7 +10,7 @@ import { Notice } from './components';
 import { styles, theme } from './theme';
 
 /**
- * Report validated shared-language changes from Settings or setup within the profile cap.
+ * Report validated changes from Settings within the shared language profile cap.
  * Edit reveals removals, retaining one language; removing the default selects the first remaining
  * language without deleting saved words.
  */

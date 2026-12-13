@@ -1,13 +1,11 @@
-/**
- * @file Refreshes restored speech, resets transient state across accounts and composes the signed-in library, playback, editing, and parent-facing background activity.
- */
+/** @file Routes authenticated users to Home, editing and play while coordinating drafts, activity and media. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, Text, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as Crypto from 'expo-crypto';
-import { applyProposal, mergeBoardSuggestion, draftBoardSchema, speechSource, boardPlayTiles, boardWithProfileLanguages, languageName, profileLanguages, reviseBoard, type Board, type BoardSuggestion, type CreationDraft, type Settings, type Tile } from '@little-say/core';
+import { mergeBoardSuggestion, draftBoardSchema, speechSource, boardPlayTiles, boardWithProfileLanguages, languageName, profileLanguages, reviseBoard, type Board, type BoardSuggestion, type CreationDraft, type Settings, type Tile } from '@little-say/core';
 import { useLibrary } from './data/useLibrary';
 import { getVoices, matchingVoice, speechQueue, type Voice } from './services/speech';
 import { useSpeechLibrary } from './services/useSpeechLibrary';
@@ -22,7 +20,6 @@ import type { BoardSnapshot } from './ui/BoardTransition';
 import { PlayBoard } from './ui/PlayBoard';
 import { SettingsScreen } from './ui/SettingsScreen';
 import { useSettingsRoute } from './services/useSettingsRoute';
-import { FirstTimeSetup } from './ui/FirstTimeSetup';
 import { Button, Notice, Sheet } from './ui/components';
 import { theme, styles } from './ui/theme';
 import { Brand } from './ui/Brand';
@@ -46,11 +43,8 @@ function Application() {
     if (!store.library || !draftRoute.route || draftRoute.route.boardId || workingDraftRef.current) return;
     if (store.library.creationDraft) { updateDraft(store.library.creationDraft); return; }
     const now = new Date().toISOString();
-    const legacy = store.library.boardCreationDraft;
-    const board: Board = { id: Crypto.randomUUID(), title: 'New board', revision: 0, createdAt: now, updatedAt: now, tiles: [], playLanguages: profileLanguages(store.library.settings), picturePolicy: legacy?.picturePolicy ?? store.library.settings.pictureDefaults ?? defaultPicturePolicy };
-    // Read older saved creation sessions without restoring an active provider operation.
-    const suggestion = legacy?.draft ? { base: board, board: { ...applyProposal(null, legacy.draft, () => Crypto.randomUUID()), id: board.id, createdAt: now } } : null;
-    updateDraft({ board, prompt: legacy?.prompt ?? '', suggestion, history: legacy?.history ?? [], reply: legacy?.clarifying ? legacy.history.at(-1)?.reply ?? '' : '' });
+    const board: Board = { id: Crypto.randomUUID(), title: 'New board', revision: 0, createdAt: now, updatedAt: now, tiles: [], playLanguages: profileLanguages(store.library.settings), picturePolicy: store.library.settings.pictureDefaults ?? defaultPicturePolicy };
+    updateDraft({ board, prompt: '', suggestion: null });
   }, [draftRoute.route, store.library]);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [error, setError] = useState('');
@@ -87,7 +81,7 @@ function Application() {
   }, [account.ready, requiresAccount, accountRoute, settingsRoute]);
   const audio = useSpeechLibrary(account.ready && !requiresAccount ? store.library : null);
   const showAiActivity = Boolean(store.library && account.ready && !requiresAccount && !account.restoring &&
-    !accountRoute.route && !settingsRoute.route && !store.library.setup && !store.library.settings.activeBoardId);
+    !accountRoute.route && !settingsRoute.route && !store.library.settings.activeBoardId);
   const aiActivity = useAiActivity(store.library?.settings.backendUrl ?? '', account.session?.account.id, showAiActivity);
   const openAccount = accountRoute.open;
   const previewSettings = store.library?.settings;
@@ -112,8 +106,7 @@ function Application() {
     void store.change(current => {
       const boardLanguages = { ...current.settings.boardLanguages }; delete boardLanguages[id];
       const boardLastPlayedAt = { ...current.boardLastPlayedAt }; delete boardLastPlayedAt[id];
-      const deletingDraft = workingDraftRef.current?.board.id === id;
-      return { ...current, creationDraft: current.creationDraft?.board.id === id ? undefined : current.creationDraft, boardCreationDraft: deletingDraft ? undefined : current.boardCreationDraft, boards: current.boards.filter(board => board.id !== id), boardLastPlayedAt, favoriteBoardIds: current.favoriteBoardIds?.filter(boardId => boardId !== id), settings: { ...current.settings, boardLanguages, activeBoardId: current.settings.activeBoardId === id ? null : current.settings.activeBoardId } };
+      return { ...current, creationDraft: current.creationDraft?.board.id === id ? undefined : current.creationDraft, boards: current.boards.filter(board => board.id !== id), boardLastPlayedAt, favoriteBoardIds: current.favoriteBoardIds?.filter(boardId => boardId !== id), settings: { ...current.settings, boardLanguages, activeBoardId: current.settings.activeBoardId === id ? null : current.settings.activeBoardId } };
     }).catch(() => {});
     if (workingDraftRef.current?.board.id === id) updateDraft(null);
     draftRoute.close(); setSelectedId(current => current === id ? null : current);
@@ -148,8 +141,7 @@ function Application() {
   const entryMode = accountRoute.route?.mode ?? null;
   const accountScreen = (accountRoute.route || requiresAccount) && <AccountScreen account={account} mode={isAccountEntryMode(entryMode) ? entryMode : null} onMode={mode => openAccount(mode, mode === null)} onBack={accountRoute.back} />;
   if (requiresAccount) return accountScreen;
-  if (settingsRoute.route && !library.settings.activeBoardId) return <SettingsScreen route={settingsRoute.route} library={library} account={account} returnLabel={selectedId ? 'Back to board' : library.setup ? 'Back to setup' : 'Boards'} onNavigate={settingsRoute.open} onBack={settingsRoute.back} onSave={setSettings} onBeforeRestart={store.flush} />;
-  if (library.setup && !account.restoring) return <><FirstTimeSetup library={library} onCommit={store.commitSetup} onSettings={() => settingsRoute.open()} />{accountScreen}</>;
+  if (settingsRoute.route && !library.settings.activeBoardId) return <SettingsScreen route={settingsRoute.route} library={library} account={account} returnLabel={selectedId ? 'Back to board' : 'Boards'} onNavigate={settingsRoute.open} onBack={settingsRoute.back} onSave={setSettings} onBeforeRestart={store.flush} />;
   const boards = library.boards.map(board => boardWithProfileLanguages(board, library.settings));
   const activeBoard = boards.find(board => board.id === library.settings.activeBoardId);
   const selected = account.restoring ? undefined : boards.find(board => board.id === (draftRoute.route?.boardId ?? selectedId)) ?? (draftRoute.route && !draftRoute.route.boardId && workingDraft ? boardWithProfileLanguages(workingDraft.board, library.settings) : undefined);
@@ -167,7 +159,7 @@ function Application() {
       if (merged.conflicts.length && !choice) throw new Error('Newer edits need review. Choose which changes to keep.');
       original = current;
       const exists = lib.boards.some(b => b.id === current.id);
-      return { ...lib, creationDraft: exists ? lib.creationDraft : undefined, boardCreationDraft: exists ? lib.boardCreationDraft : undefined,
+      return { ...lib, creationDraft: exists ? lib.creationDraft : undefined,
         boardLastPlayedAt: exists ? lib.boardLastPlayedAt : { ...lib.boardLastPlayedAt, [current.id]: Date.now() },
         boards: exists ? lib.boards.map(b => b.id === current.id ? merged.board : b) : [...lib.boards, merged.board] };
     }));
@@ -204,8 +196,8 @@ function Application() {
     {selected ? <BoardEditor key={selected.id} board={selected} settings={library.settings} audio={audio} aiActivity={aiActivity} translationStatus={translations.status[selected.id]} onPrepareTranslations={() => void translations.prepare(selected.id)} onCancelTranslations={() => translations.cancel(selected.id)} onManageLanguages={() => settingsRoute.open({ page: 'languages' })} draft={workingDraft?.board.id === selected.id ? workingDraft : undefined} onAccept={accept} onDraft={state => {
       const current = workingDraftRef.current;
       if (current?.board.id === selected.id) updateDraft({ ...current, ...state });
-    }} onBeforeClose={draftRoute.beforeClose} onSaveDraft={snapshot => draftRoute.save(() => store.commit(lib => ({ ...lib, creationDraft: snapshot, boardCreationDraft: undefined })))} onDiscardDraft={() => draftRoute.save(async () => {
-      if (store.current.current?.creationDraft || store.current.current?.boardCreationDraft || store.error) await store.commit(lib => ({ ...lib, creationDraft: undefined, boardCreationDraft: undefined }));
+    }} onBeforeClose={draftRoute.beforeClose} onSaveDraft={snapshot => draftRoute.save(() => store.commit(lib => ({ ...lib, creationDraft: snapshot })))} onDiscardDraft={() => draftRoute.save(async () => {
+      if (store.current.current?.creationDraft || store.error) await store.commit(lib => ({ ...lib, creationDraft: undefined }));
       history.forget(selected.id);
     })} onStopPreview={() => previewQueue.stop()} saving={store.saving} saveError={store.error} startingPlay={startingPlay} returnToPlay={returnBoardId === selected.id} transition={transition} onTransitionDone={finishTransition} onBack={() => { if (playRequest.current) return; void store.flush().then(() => { previewQueue.stop(); setTransition(null); setReturnBoardId(null); updateDraft(null); setSelectedId(null); draftRoute.close(); if (Platform.OS === 'web' && document.fullscreenElement) void document.exitFullscreen().catch(() => {}); }).catch(() => setError('Your changes could not be saved. Retry saving before leaving.')); }} onPlay={() => preparePlay(selected)} onChange={(changes, expectedRevision) => {
       const current = store.current.current!.boards.find(b => b.id === selected.id) ?? workingDraftRef.current!.board;
@@ -217,7 +209,7 @@ function Application() {
       } else {
         void store.change(lib => {
           const exists = lib.boards.some(b => b.id === next.id);
-          return { ...lib, creationDraft: exists ? lib.creationDraft : undefined, boardCreationDraft: exists ? lib.boardCreationDraft : undefined,
+          return { ...lib, creationDraft: exists ? lib.creationDraft : undefined,
             boardLastPlayedAt: exists ? lib.boardLastPlayedAt : { ...lib.boardLastPlayedAt, [next.id]: Date.now() },
             boards: exists ? lib.boards.map(b => b.id === next.id ? next : b) : [...lib.boards, next] };
         }).catch(() => {});
@@ -240,7 +232,7 @@ function Application() {
   </View>{accountScreen}</>;
 }
 /**
- * Mount the app with safe-area support for account entry, setup, dashboard, editor, and play.
+ * Mount the app with safe-area support for account entry, Home, editing, and play.
  * Seed the stable root provider with native window insets for the first render; subsequent
  * system-bar visibility and orientation changes are measured by the provider.
  */

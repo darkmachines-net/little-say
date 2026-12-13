@@ -1,4 +1,4 @@
-/** @file Verifies signed-in navigation, parent-only activity visibility, cached play, and shared editing history. */
+/** @file Checks sign-in, Home during restoration, account-scoped activity, cached play and shared editing history. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -22,12 +22,11 @@ vi.mock('./services/updates', () => ({ initializeUpdates: async () => () => {}, 
 vi.mock('./ui/AccountScreen', () => ({ AccountScreen: 'AccountScreen' }));
 vi.mock('./ui/Brand', () => ({ Brand: 'Brand' }));
 vi.mock('./services/useBoardDraftRoute', () => ({ useBoardDraftRoute: () => ({ route: state.route,
-  open: (boardId: string | null) => { state.route = { boardId }; },
+  open: (boardId: string | null = null) => { state.route = { boardId }; },
   replace: (boardId: string | null) => { state.route = { boardId }; },
   close: () => { state.route = null; }, save: (operation: () => Promise<void>) => operation(),
 }) }));
 vi.mock('./ui/Dashboard', () => ({ Dashboard: 'Dashboard' }));
-vi.mock('./ui/FirstTimeSetup', () => ({ FirstTimeSetup: 'FirstTimeSetup' }));
 vi.mock('./ui/SettingsScreen', () => ({ SettingsScreen: 'SettingsScreen' }));
 vi.mock('./ui/BoardEditor', () => ({ BoardEditor: 'BoardEditor' }));
 vi.mock('./ui/PlayBoard', () => ({ PlayBoard: 'PlayBoard' }));
@@ -38,7 +37,7 @@ async function render() { await act(async () => { if (screen) screen.update(Reac
 function nodes(name: string) { return screen!.root.findAllByType(name as any); }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.clearAllMocks();
-  state.library = starterLibrary(); state.library.settings.accountChoiceMade = true; state.OS = 'android';
+  state.library = starterLibrary(); state.OS = 'android';
   vi.stubGlobal('window', { speechSynthesis: undefined, location: { pathname: '/app' }, history: { replaceState: vi.fn(), pushState: vi.fn() }, addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() });
   state.account = { ready: true, session: null, needsLogin: false, restoring: false, syncing: false, backup: { error: '' } };
   state.route = null; state.translated = null;
@@ -81,12 +80,13 @@ it('waits for session restoration before showing entry or preparing speech', asy
   expect(nodes('AccountScreen')).toHaveLength(1);
 });
 
-it('requires an account before setup and opens Settings from its header', async () => {
+it('requires an account on a fresh device and opens Settings from empty Home', async () => {
   state.library = newLibrary('en-US'); await render();
-  expect(nodes('FirstTimeSetup')).toHaveLength(0);
+  expect(nodes('AccountScreen')).toHaveLength(1);
+  expect(nodes('Dashboard')).toHaveLength(0);
   state.account.session = { account: { id: 'family' } }; await render();
-  await act(async () => nodes('FirstTimeSetup')[0].props.onSettings());
-  expect(nodes('SettingsScreen')[0].props.returnLabel).toBe('Back to setup');
+  await act(async () => nodes('Dashboard')[0].props.onSettings());
+  expect(nodes('SettingsScreen')[0].props.returnLabel).toBe('Boards');
 });
 
 const editor = () => nodes('BoardEditor')[0].props;
@@ -204,7 +204,6 @@ it.each(['android', 'ios', 'web'])('leaves account entry on %s immediately after
   state.account.session = { account: { id: 'family' } }; state.account.restoring = true;
   await render();
   expect(nodes('AccountScreen')).toHaveLength(0);
-  expect(nodes('FirstTimeSetup')).toHaveLength(0);
   expect(nodes('Dashboard')[0].props.sync.restoring).toBe(true);
   if (platform === 'web') expect(window.history.replaceState).toHaveBeenLastCalledWith(null, '', '/app');
   state.account.backup.error = 'Offline'; await render();
@@ -212,7 +211,6 @@ it.each(['android', 'ios', 'web'])('leaves account entry on %s immediately after
   expect(nodes('AccountScreen')).toHaveLength(0);
   state.library = starterLibrary(); state.account.restoring = false; state.account.backup.error = ''; await render();
   expect(nodes('Dashboard')[0].props.library.boards.length).toBeGreaterThan(0);
-  expect(nodes('FirstTimeSetup')).toHaveLength(0);
 });
 
 it.each([null, 'register'] as const)('closes %s entry after authentication but keeps explicitly opened account settings available during sync', async mode => {
@@ -226,13 +224,19 @@ it.each([null, 'register'] as const)('closes %s entry after authentication but k
   expect(nodes('SettingsScreen')).toHaveLength(0);
 });
 
-it('restores an existing session on Home and opens setup only after confirming the cloud library is empty', async () => {
+it('stays on Home and enables board creation after an empty restore', async () => {
   state.library = newLibrary('en-US'); state.account.session = { account: { id: 'family' } }; state.account.restoring = true;
   await render();
   expect(nodes('Dashboard')).toHaveLength(1); expect(nodes('AccountScreen')).toHaveLength(0);
-  expect(nodes('FirstTimeSetup')).toHaveLength(0);
+  expect(nodes('Dashboard')[0].props.sync.restoring).toBe(true);
   state.account.restoring = false; await render();
-  expect(nodes('FirstTimeSetup')).toHaveLength(1); expect(nodes('Dashboard')).toHaveLength(0);
+  const home = nodes('Dashboard')[0].props;
+  expect(home.sync.restoring).toBe(false);
+  expect(home.library.boards).toEqual([]);
+  expect(state.activity).toHaveBeenLastCalledWith(expect.any(String), 'family', true);
+  await act(async () => home.onCompose());
+  await render();
+  expect(editor().board.tiles).toEqual([]);
 });
 
 it('returns Home after signing back in from a Settings confirmation page', async () => {

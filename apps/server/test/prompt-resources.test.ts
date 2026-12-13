@@ -1,7 +1,7 @@
-/** @file Protects exact whitespace, literal single-pass substitutions, and clear invalid-resource failures. */
+/** @file Checks server prompt whitespace, literal single-pass substitutions and invalid-resource errors. */
 
 import { expect, it } from 'vitest';
-import { loadPromptResource, loadPromptTemplate } from './promptResources';
+import { loadPromptResource, loadPromptTemplate } from '../src/prompt-resources';
 
 it('preserves whitespace and treats replacement tokens, dollars, quotes and Unicode as literal data', () => {
   const { text } = loadPromptResource({ text: '\n {{first}} / {{second}} / {{first}} \n' }, ['text'], 'fixture');
