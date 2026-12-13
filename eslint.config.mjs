@@ -1,4 +1,4 @@
-/** @file Lints authored JavaScript/TypeScript, React Hooks, file overviews, and public API documentation while permitting Metro's static image/font assets. */
+/** @file Lints authored JavaScript/TypeScript, React Hooks, file overviews, browser lab, and public API documentation while permitting Metro's static image/font assets. */
 
 import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
@@ -52,11 +52,11 @@ export default defineConfig(
     languageOptions: { sourceType: 'commonjs' },
   },
   {
-    files: ['apps/mobile/src/**/*.{ts,tsx}', 'tests/web/**/*.ts'],
+    files: ['apps/mobile/src/**/*.{ts,tsx}', 'tests/web/**/*.ts', 'scripts/board-lab/ui/**/*.{ts,tsx}'],
     languageOptions: { globals: { ...globals.browser } },
   },
   {
-    files: ['apps/mobile/src/**/*.{ts,tsx}'],
+    files: ['apps/mobile/src/**/*.{ts,tsx}', 'scripts/board-lab/ui/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: {
       // Metro resolves bundled image and font assets through static require calls.
