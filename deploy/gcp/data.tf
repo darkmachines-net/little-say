@@ -1,4 +1,4 @@
-# Owns PostgreSQL, private media, Secret Manager resources, Firebase authentication policy, and the image registry.
+# Owns PostgreSQL, private media, active and reserved secrets, Firebase authentication policy, and the image registry.
 resource "google_firebase_project" "app" {
   provider = google-beta
 }
@@ -106,7 +106,8 @@ resource "google_sql_user" "database" {
 }
 resource "google_secret_manager_secret" "secret" {
   # Retain the old AI secret so cutover does not destroy the credential of the serving worker revision.
-  for_each  = toset(["database-runtime", "database-migrator", "ai-provider-key", "google-client-secret"])
+  # Keep the unused Apple reservation at its existing address. Release cannot delete secrets.
+  for_each  = toset(["database-runtime", "database-migrator", "ai-provider-key", "google-client-secret", "apple-private-key"])
   secret_id = each.key
   replication {
     auto {}
