@@ -49,7 +49,7 @@ npm run test:web -- tests/web/editor-transition.spec.ts
 npm run test:web -- tests/web/app.spec.ts --grep "outside modal dismissal"
 ```
 
-Keep screenshots, traces, build logs, and ad-hoc capture code in ignored `artifacts/`, `test-results/`, or `playwright-report/`. Attach review images to the PR with the source revision and matching before/after fixtures. Maintained assertions are the regression contract; do not commit capture galleries or generated reports.
+Keep generated evidence in ignored `artifacts/`. The browser runner keeps failure screenshots and traces in `artifacts/tests/<project>/` and explicit captures in `artifacts/screenshots/`. For direct Playwright commands, pass `--config tests/playwright.config.ts` (or `tests/playwright.accounts.config.ts` for accounts). The default output directories are `artifacts/tests/web/` and `artifacts/tests/accounts/`, respectively. Attach review images to the PR with the source revision and matching before/after fixtures. Maintained assertions are the regression contract; do not commit capture galleries or generated reports.
 
 ## Service tests
 

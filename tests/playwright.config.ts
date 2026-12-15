@@ -1,13 +1,17 @@
 /**
  * @file Runs browser scenarios against an isolated local server with AI credentials disabled and
- * failure artifacts retained; speech scenarios also run in Firefox to cover desktop audio.
+ * failure output under artifacts/tests; speech scenarios also run in Firefox for desktop audio.
  */
 
 import { defineConfig } from '@playwright/test';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
 const origin = `http://127.0.0.1:${process.env.TEST_API_PORT || '4175'}`;
 export default defineConfig({
-  outputDir: process.env.TEST_RESULTS_DIR || 'test-results',
-  testDir: './tests/web', fullyParallel: false, workers: 1, timeout: 45000,
+  outputDir: resolve(root, process.env.TEST_RESULTS_DIR || 'artifacts/tests/web'),
+  testDir: './web', fullyParallel: false, workers: 1, timeout: 45000,
   testIgnore: 'accounts.spec.ts',
   expect: { timeout: 7000 },
   use: { baseURL: origin, viewport: { width: 1180, height: 900 }, screenshot: 'only-on-failure', trace: 'retain-on-failure', serviceWorkers: 'allow' },
@@ -15,5 +19,5 @@ export default defineConfig({
     { name: 'chromium', use: { browserName: 'chromium' } },
     { name: 'firefox', testMatch: 'speech.spec.ts', use: { browserName: 'firefox' } },
   ],
-  webServer: { command: 'node --import tsx scripts/test-server.ts', url: origin + '/api/ready', timeout: 30000, reuseExistingServer: false },
+  webServer: { command: 'node --import tsx scripts/test-server.ts', cwd: root, url: origin + '/api/ready', timeout: 30000, reuseExistingServer: false },
 });
