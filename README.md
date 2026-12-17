@@ -38,6 +38,7 @@ Use `npm run dev:native` with an installed Little Say Dev client. Multiple workt
 | [Accounts](apps/server/src/accounts/README.md) | Firebase identity, session security, private backups, and deletion |
 | [Pictures](apps/server/src/pictures/README.md) | Licensed catalog, job protocol, generation, and cache ownership |
 | [Database migrations](apps/server/migrations/README.md) | PostgreSQL configuration, ordered history, and explicit migration commands |
+| [Little Lab](scripts/board-lab/README.md) | Local generation playground, prompt comparisons and repeatable evaluations |
 | [Tests](tests/README.md) | Automated checks, disposable service fixtures, and device validation |
 | [Release tooling](scripts/release/README.md) | Release selection, signing, publication, and recovery |
 | [GCP deployment](deploy/gcp/README.md) | Terraform, Firebase/Cloud Run, release protection, recovery and launch acceptance |
