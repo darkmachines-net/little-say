@@ -1,6 +1,6 @@
-/** @file Verifies provider and fixture parity, stage isolation, forced and retained pictures, bounded failure diagnostics, media and run snapshots offline. */
+/** @file Tests provider and fixture parity, forced and normal media, offline replay, grading and CLI safeguards. */
 import sharp from 'sharp';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,11 +8,14 @@ import { proposalRequestSchema } from '@little-say/core';
 import { compilePrompts, productPrompts } from '../../apps/server/src/prompts';
 import { openAIProvider } from '../../apps/server/src/provider';
 import { configSchema, defaults, instructions, resultSchema, specSchema, type RunSpec } from './contracts';
-import { playgroundLive } from './options';
+import { evaluationOptions, playgroundLive } from './options';
 import { environment } from './providers';
 import { runExperiment } from './runner';
 import { animalEmoji, fixtureDraft, scenarios, vehicleEmoji } from './scenarios';
 import { RunStore } from './storage';
+import { cases } from './cases';
+import { judge, measure } from './grading';
+import { comparison, summarize } from './scores';
 import { boardInput, editSettings, stageError, stageRequest } from './ui/workspace';
 
 let store: RunStore;
@@ -39,6 +42,23 @@ it('defaults the playground to live while allowing explicit offline tests withou
   expect(() => playgroundLive(['--offine'])).toThrow(/--offine/);
   expect(await environment(false)).toMatchObject({ live: false, key: undefined });
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('defaults batch evaluation to live generation and keeps model grading opt-in', () => {
+  const options = evaluationOptions([]);
+  expect(options.live).toBe(true);
+  expect(options.judge).toBeFalsy();
+  expect(evaluationOptions(['--live']).live).toBe(true);
+  expect(evaluationOptions(['--judge', '--suite', 'boards'])).toMatchObject({ live: true, judge: true, suite: 'boards' });
+  expect(evaluationOptions(['--offline', '--repeat', '2'])).toMatchObject({ live: false, repeat: 2 });
+  expect(() => evaluationOptions(['--live', '--offline'])).toThrow(/--offline/);
+  expect(() => evaluationOptions(['--offline', '--judge'])).toThrow(/--offline/);
+  for (const key of ['case', 'filter', 'suite', 'config', 'baseline']) {
+    expect(() => evaluationOptions(['--' + key, ''])).toThrow(/cannot be empty/);
+    expect(() => evaluationOptions(['--' + key, '  '])).toThrow(/cannot be empty/);
+  }
+  expect(() => evaluationOptions(['--filter', 'Cow', '--case', 'Duck'])).toThrow(/either/);
+  expect(() => evaluationOptions(['--offine'])).toThrow();
 });
 
 it('isolates unfinished prompts from independent stages and keeps the original draft context', async () => {
@@ -292,6 +312,138 @@ it('rejects duplicate art on a partial rerun without changing or re-buying the u
   expect(second.pictures[1]).toMatchObject({ index: 1, source: 'fallback' });
   expect(second.pictures[1].picture).toBeUndefined();
   expect(transport).toHaveBeenCalledTimes(4);
+});
+
+it.each(['Farm animals', 'Ambiguous concepts'])('grades the exact reviewed artwork and cost for %s independently', async name => {
+  const item = cases.find(c => c.suite === 'pictures' && c.scenario.name === name)!;
+  const run = await runExperiment({ ...spec(), scenario: item.scenario, stage: item.stage }, await environment(false), store);
+  const initial = await measure(store, run, item, 0);
+  expect(initial.checks).toMatchObject({ 'Correct library senses': true, 'No paid picture work': true });
+  const [first, second] = run.pictures;
+  [first.picture, second.picture] = [second.picture, first.picture];
+  const swapped = await measure(store, run, item, 0);
+  expect(swapped.checks).toMatchObject({ 'Correct library senses': false, 'No conflicting artwork': true });
+  first.source = 'generated';
+  expect((await measure(store, run, item, 0)).checks['No paid picture work']).toBe(false);
+  run.spec.config.reuse = 'fresh';
+  expect((await measure(store, run, item, 0)).checks).not.toHaveProperty('Correct library senses');
+});
+
+it('scores fixed visual decisions including abstentions in one anonymized batch without generating anything', async () => {
+  const item = cases.find(c => c.matches)!;
+  const matches = item.matches!;
+  const candidateSets = matches.map(test => test.candidates);
+  const input = { ...spec(), scenario: item.scenario, stage: item.stage, candidateSets };
+  expect(specSchema.safeParse({ ...input, candidateSets: [['unreviewed']] }).success).toBe(false);
+  expect(specSchema.safeParse({ ...input, stage: 'all' }).success).toBe(false);
+  const selections = matches.map(({ candidates, expected }, i) => ({
+    id: String(i + 1),
+    candidate: expected === null ? null : i + 1 + '-' + (candidates.indexOf(expected) + 1),
+  }));
+  const mock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(init!.body as string);
+    const content = body.input[1].content;
+    const names = content
+      .filter((p: { type: string }) => p.type === 'input_text')
+      .map((p: { text: string }) => JSON.parse(p.text))
+      .filter((p: { name?: string }) => p.name);
+    expect(names.map((p: { name: string }) => p.name)).toEqual(candidateSets.flat().map(() => 'Candidate'));
+    expect(content.filter((p: { type: string }) => p.type === 'input_image')).toHaveLength(names.length);
+    return Response.json({
+      object: 'response',
+      status: 'completed',
+      output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify({ selections }) }] }],
+    });
+  });
+  vi.stubGlobal('fetch', mock);
+  const live = { ...(await environment(false)), live: true, key: 'fixture' };
+  const result = await runExperiment(input, live, store);
+  expect(mock).toHaveBeenCalledOnce();
+  expect(result.calls).toMatchObject([{ operation: 'selectBatch', outcome: 'success' }]);
+  const saved = await store.load(result.id);
+  expect(saved.state).toBe('complete');
+  expect(saved.pictures.map(p => p.chosen)).toEqual(matches.map(m => m.expected));
+  expect(saved.pictures[0].source).toBe('unmatched');
+  await expect(store.media(saved.id, saved.pictures[0].candidateAssets![0] + '.png')).resolves.toBeInstanceOf(Buffer);
+  const baseline = await measure(store, saved, item, 0);
+  expect(Object.values(baseline.checks).every(Boolean)).toBe(true);
+  const glass = saved.pictures[matches.findIndex(m => m.meaning === 'a glass of milk')];
+  glass.chosen = 'milk';
+  expect((await measure(store, saved, item, 0)).checks['Match · a glass of milk']).toBe(false);
+});
+
+it('detects damaged media, separates ungraded results and compares identical snapshots', async () => {
+  const item = cases.find(c => c.suite === 'speech')!;
+  const run = await runExperiment({ ...spec(), scenario: item.scenario, stage: item.stage }, await environment(false), store);
+  const baseline = await measure(store, run, item, 0);
+  const pair = { suite: item.suite, name: 'sample', repeat: 1, candidate: baseline, baseline };
+  expect(comparison(pair)).toBe('Tie');
+  expect(comparison({ ...pair, baseline: undefined, interrupted: true })).toBe('Incomplete');
+  expect(comparison({ ...pair, candidate: { ...baseline, checks: { ...baseline.checks, extra: true } } })).toBe('Incomplete');
+  expect(baseline.checks['Valid WAVs']).toBe(true);
+  await writeFile(join(store.path(run.id), 'media', run.clips[0].id + '.wav'), 'broken');
+  const candidate = await measure(store, run, item, 0);
+  expect(comparison({ suite: 'speech', name: 'sample', repeat: 1, candidate, baseline })).toBe('Regressed');
+  expect(summarize([baseline, candidate], []).pass).toBe('50%');
+  expect(candidate.model).toBeUndefined();
+});
+
+it('uses the product language and emoji equivalence rules for scoring', async () => {
+  const item = cases.find(c => c.suite === 'pictures' && c.scenario.name === 'Farm animals')!;
+  const run = await runExperiment({ ...spec(), scenario: item.scenario, stage: item.stage }, await environment(false), store);
+  const draft = run.draft!;
+  draft.playLanguages = ['en-us'];
+  draft.tiles[0].languageMode = 'board';
+  draft.tiles[0].language = 'en-US';
+  draft.tiles[0].emoji = '☀';
+  draft.tiles[1].emoji = '☀️';
+  run.pictures = run.pictures.map(({ index }) => ({ index, source: 'emoji' }));
+  expect((await measure(store, run, item, 0)).checks).toMatchObject({
+    'Language coverage': true,
+    'No conflicting artwork': false,
+  });
+});
+
+it.each(['tiles', 'pictures'] as const)('unshuffles anonymous %s grades and scores only generated replies', async stage => {
+  const input = spec();
+  if (stage === 'pictures') input.scenario.fixed = fixtureDraft(input.scenario);
+  input.config.draft.model = 'hidden-model';
+  const runtime = await environment(false);
+  const entries = await Promise.all(
+    [0, 1].map(async i => {
+      const run = await runExperiment({ ...input, stage }, runtime, store);
+      run.draft!.title = 'Board ' + i;
+      return { run, measurement: await measure(store, run, cases[0], 0) };
+    }),
+  );
+  let valid = true;
+  const mock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(init!.body as string);
+    expect(init!.body).not.toContain('hidden-model');
+    expect(init!.body).not.toContain(entries[0].run.id);
+    const grades = body.input[1].content
+      .filter((c: { text?: string }) => c.text && JSON.parse(c.text).board)
+      .map((c: { text: string }) => {
+        const { position, board, gradeReply } = JSON.parse(c.text);
+        expect(gradeReply).toBe(stage === 'tiles');
+        const fit = board.title === 'Board 0' ? 5 : 1;
+        const visuals = (stage === 'pictures') === valid ? 4 : null;
+        return { position, fit, vocabulary: 4, parentReply: gradeReply ? 6 - fit : null, visuals, reason: 'Example' };
+      });
+    return Response.json({
+      object: 'response',
+      id: 'resp_fixture',
+      status: 'completed',
+      output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify({ grades }) }] }],
+    });
+  });
+  vi.stubGlobal('fetch', mock);
+  await judge(store, 'test', entries, new AbortController().signal);
+  expect(entries.map(e => e.measurement.model?.fit)).toEqual([5, 1]);
+  expect(entries.map(e => e.measurement.model?.['Parent reply'])).toEqual(stage === 'tiles' ? [1, 5] : [undefined, undefined]);
+  expect(entries[0].measurement.model?.visuals).toBe(stage === 'pictures' ? 4 : undefined);
+  valid = false;
+  await expect(judge(store, 'test', entries, new AbortController().signal)).rejects.toThrow(/Incomplete grading/);
 });
 
 it('makes authentication failures available to the batch runner without storing credentials or response bodies', async () => {
