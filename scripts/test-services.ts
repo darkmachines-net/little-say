@@ -1,4 +1,4 @@
-/** @file Runs service or browser tests with disposable Compose dependencies, credentials, and media isolated from development. */
+/** @file Runs tests with disposable Compose services and gives each browser run its own artifact directory. */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
@@ -34,7 +34,9 @@ try {
   try { await pool.query('CREATE DATABASE little_say_test'); } finally { await pool.end(); }
   if (!stopping) {
     const browser = process.argv.includes('--browser'), allWeb = process.argv.includes('--web');
-    const args = browser || allWeb ? [require.resolve('@playwright/test/cli'), 'test', '--config', browser ? 'playwright.accounts.config.ts' : 'playwright.config.ts'] : [fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url)), 'run', '--config', 'vitest.integration.config.ts'];
+    const args = browser || allWeb
+      ? [require.resolve('@playwright/test/cli'), 'test', '--config', browser ? 'tests/playwright.accounts.config.ts' : 'tests/playwright.config.ts']
+      : [fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url)), 'run', '--config', 'tests/vitest.integration.config.ts'];
     args.push(...process.argv.slice(2).filter(value => !['--browser', '--web'].includes(value)));
     child = spawn(process.execPath, args, { cwd: root, env, stdio: 'inherit', windowsHide: true });
     process.exitCode = await new Promise<number>((done, reject) => { child!.once('error', reject); child!.once('exit', code => done(code ?? 1)); });
