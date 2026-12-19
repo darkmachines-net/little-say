@@ -58,7 +58,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Little SayLearn to Talk!');
     await expect(page.getByText('Make your own custom speaking soundboards for learning new words in seconds.')).toBeVisible();
     await expect(page.getByText("Free with no ads to support your child's learning.")).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Choose your languages', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'New board', exact: true })).toHaveCount(0);
     for (const store of ['App Store', 'Google Play']) {
       const links = page.getByRole('link', { name: `${store} — Coming soon`, exact: true });
       await expect(links).toHaveCount(1);

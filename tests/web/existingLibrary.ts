@@ -1,4 +1,4 @@
-/** @file Signs into isolated accounts, seeds libraries ready at the dashboard action, and exercises shared and per-card languages. */
+/** @file Seeds board and profile fixtures after a verified account reaches empty Home and provides language controls. */
 
 import { openSignedInApp } from './accountFixture';
 import { starterLibrary } from '../fixtures/library';
@@ -27,10 +27,10 @@ export async function followBoardLanguages(page: Page, labels: string[]) {
   }
 }
 
-/** Authenticate, seed stable boards, and wait for the dashboard creation action; settings overrides make assumptions such as speech source explicit. */
+/** Wait for empty Home, seed a library with optional settings overrides, then reload and wait for the board actions. */
 export async function openExistingLibrary(page: Page, settings: Partial<Library['settings']> = {}) {
   await openSignedInApp(page);
-  await expect(page.getByRole('heading', { name: 'Choose your languages', exact: true })).toBeVisible();
+  await expect(page.getByText('No boards yet', { exact: true })).toBeVisible();
   await page.evaluate(async library => {
     const db = await new Promise<IDBDatabase>(resolve => { const request = indexedDB.open('little-say'); request.onsuccess = () => resolve(request.result); });
     await new Promise<void>((resolve, reject) => {

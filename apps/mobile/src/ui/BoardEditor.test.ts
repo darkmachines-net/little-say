@@ -1,4 +1,4 @@
-/** @file Verifies editor layout, admission and activity feedback, Undo/Redo, and interrupted draft recovery. */
+/** @file Checks board controls, responsive editing and AI workflow behavior with current settings. */
 
 import React, { act } from 'react';
 import { create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
@@ -51,9 +51,9 @@ vi.mock('../services/useBoardAssistant', () => ({
 const board: Board = { id: 'farm', title: 'Farm', revision: 1, createdAt: '', updatedAt: '', tiles: [
   { id: 'cow', label: 'Cow', speech: 'Cow', language: 'en-US', color: 'sage', illustration: { kind: 'emoji', emoji: '🐄' } },
 ] };
-const settings: Settings = { backendUrl: '', voices: {}, activeBoardId: board.id, aiConsent: false, autoSpeech: true, voiceSources: { 'en-US': 'device' } };
+const settings: Settings = { activeBoardId: board.id, aiConsent: false };
 const props: React.ComponentProps<typeof BoardEditor> = {
-  board, settings, audio: { backgroundWork: vi.fn(() => state.speech) } as unknown as React.ComponentProps<typeof BoardEditor>['audio'],
+  board, settings, audio: { asset: vi.fn(), status: vi.fn(() => ({ state: 'missing' })), backgroundWork: vi.fn(() => state.speech) } as unknown as React.ComponentProps<typeof BoardEditor>['audio'],
   onPrepareTranslations: vi.fn(), onCancelTranslations: vi.fn(), onManageLanguages: vi.fn(),
   onDraft: vi.fn(), onSaveDraft: vi.fn(), onDiscardDraft: vi.fn(), onBeforeClose: vi.fn(), onAccept: vi.fn(), onStopPreview: vi.fn(), onBack: vi.fn(),
   /** Return the unchanged fixture; these scenarios exercise layout rather than persistence. */

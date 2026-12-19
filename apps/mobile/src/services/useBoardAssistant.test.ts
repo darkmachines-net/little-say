@@ -1,4 +1,4 @@
-/** @file Checks cancellation during consent, stale reply isolation, and explicit retries after a rate limit. */
+/** @file Checks failed or cancelled consent, stale reply isolation, and explicit retries after a rate limit. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -11,7 +11,7 @@ vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 vi.mock('expo-constants', () => ({ default: {} }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
 vi.mock('./requestAuth', () => ({ applicationHeaders: vi.fn() }));
-vi.mock('./pictures', () => ({ prepareProposalPictures: vi.fn() }));
+vi.mock('./preparedPictures', () => ({ prepareServerPictures: vi.fn() }));
 vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof import('./api')>(), proposeBoard: vi.fn() }));
 
 let screen: ReactTestRenderer | undefined;
@@ -29,6 +29,15 @@ async function mount(aiConsent = true) {
 afterEach(async () => {
   if (screen) await act(async () => screen!.unmount());
   screen = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetAllMocks();
+});
+
+it('keeps the prompt local when recording AI consent fails', async () => {
+  const { onConsent } = await mount(false);
+  onConsent.mockRejectedValueOnce(new Error('Could not save'));
+  await act(async () => assistant.generate());
+  expect(onConsent).toHaveBeenCalledOnce();
+  expect(proposeBoard).not.toHaveBeenCalled();
+  expect(assistant.prompt).toBe('Add five animal cards');
 });
 
 it('does not submit a stopped prompt when consent finishes saving', async () => {
@@ -76,5 +85,5 @@ it('updates the countdown and accepts an explicit retry only after the server wa
   }
   expect(proposeBoard).toHaveBeenCalledOnce();
   await act(async () => assistant.generate());
-  expect(vi.mocked(proposeBoard).mock.calls[1][1].prompt).toBe('Add six animal cards');
+  expect(vi.mocked(proposeBoard).mock.calls[1][0].prompt).toBe('Add six animal cards');
 });

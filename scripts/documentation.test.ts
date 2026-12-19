@@ -1,12 +1,15 @@
-/** @file Verifies public API documentation coverage, private/generated exclusions, and coexistence with TypeScript and React Hooks lint. */
+/** @file Loads the shared ESLint configuration once and verifies public documentation rules, exclusions and React Hooks lint. */
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 const lint = new ESLint({ overrideConfigFile: fileURLToPath(new URL('../eslint.config.mjs', import.meta.url)) });
 const header = '/** @file Documentation rule fixture. */\nconst fixture = 1;\n';
 
 describe('documentation lint policy', () => {
+  // Load TypeScript and the lint plugins outside the first fixture's assertion timeout.
+  beforeAll(async () => { await lint.calculateConfigForFile('fixture.ts'); }, 30_000);
+
   it('requires a file overview even for an empty module or a documented function', async () => {
     for (const source of ['', '/** Run the task. */\nexport function run() {}']) {
       const [result] = await lint.lintText(source, { filePath: 'fixture.ts' });

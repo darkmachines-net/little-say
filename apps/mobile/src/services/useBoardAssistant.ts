@@ -1,10 +1,11 @@
-/** @file Manages cancellable board previews, retry timing for rejected prompts, and recoverable commits. */
+/** @file Coordinates board requests, prepared picture previews, admission feedback and recoverable saves. */
 
 import { useEffect, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
 import { applyProposal, boardContext, defaultPicturePolicy, getLanguageProfile, MAX_AI_TURNS, mergeBoardSuggestion, proposalTranslationReplacements, reviseBoard, scopeBoardSuggestion, tileSource, type Board, type BoardChanges, type BoardProposal, type BoardSuggestion, type ConversationTurn, type CreationDraft, type Settings } from '@little-say/core';
 import { AiAdmissionError, proposeBoard } from './api';
-import { prepareProposalPictures, type PictureTileState } from './pictures';
+import { type PictureTileState } from './pictures';
+import { prepareServerPictures } from './preparedPictures';
 
 /**
  * Show words before media, report observed stages, then commit the turn as one normal board Undo step.
@@ -111,10 +112,10 @@ export function useBoardAssistant({ board, settings, draft, onConsent, onAccept,
     try {
       if (!settings.aiConsent) await onConsent();
       if (controller.signal.aborted) return;
-      const response = await proposeBoard(settings.backendUrl, {
+      const response = await proposeBoard({
         prompt: selected ? `Change only card ${selected}. Keep all other cards, order, title and board settings unchanged. ${message}` : message,
         board: source ? boardContext(source) : null, languageProfile: getLanguageProfile(settings),
-        picturePolicy: preview.picturePolicy ?? settings.pictureDefaults ?? defaultPicturePolicy, pictureCapability: 1,
+        picturePolicy: preview.picturePolicy ?? defaultPicturePolicy,
         conversation: { history: history.slice(-(MAX_AI_TURNS - 1)), draft: null },
       }, controller.signal, value => { if (live.current && request.current === controller) setProgress(value); });
       if (!live.current || request.current !== controller) return;
@@ -128,9 +129,8 @@ export function useBoardAssistant({ board, settings, draft, onConsent, onAccept,
       const replacements = proposalTranslationReplacements(source, response);
       setTranslations(replacements);
       if (replacements.length) translationCandidate.current = stableMaterialize(response, true);
-      if (!response.preparation) publish(response);
-      if (response.proposal.picturePolicy) {
-        const prepared = await prepareProposalPictures(source, response, { ...settings, aiConsent: true }, {
+      if (response.preparation) {
+        const prepared = await prepareServerPictures(source, response, {
           signal: controller.signal,
           speechReady: onSpeechReady,
           progress: value => { if (request.current === controller) setProgress(value); },
@@ -139,7 +139,7 @@ export function useBoardAssistant({ board, settings, draft, onConsent, onAccept,
         });
         if (request.current !== controller) return;
         publish(prepared.proposal); setProgress(prepared.issues.join(' '));
-      }
+      } else publish(response);
       if (pending && request.current === controller && !await apply(pending)) setPrompt(value => value || message);
     } catch (e) {
       if (live.current && request.current === controller) {

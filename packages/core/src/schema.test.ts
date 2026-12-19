@@ -1,10 +1,8 @@
-/**
- * @file Verifies library migration, saved creation-draft validation, AI constraints, and revision-safe edits.
- */
+/** @file Tests board revisions, AI validation, and round trips for device-local workspaces. */
 
 import { starterLibrary } from '../../../tests/fixtures/library';
 import { describe, expect, it } from 'vitest';
-import { applyProposal, boardContext, boardCreationDraftSchema, migrateLibrary, validateGeneratedBoard, type GeneratedBoard } from './schema';
+import { applyProposal, boardContext, migrateLibrary, validateGeneratedBoard, type GeneratedBoard } from './schema';
 import { defaultPicturePolicy } from './pictures';
 const draft: GeneratedBoard = { title: 'Farm', explanation: 'A farm board.', needsClarification: false, tiles: [{ existingId: null, label: 'Cow', speech: 'Cow', language: 'en-US', emoji: '🐄', color: 'sage' }] };
 describe('safe local board proposals', () => {
@@ -45,24 +43,12 @@ describe('safe local board proposals', () => {
     expect(() => migrateLibrary({ ...library, version: 3 })).toThrow();
     expect(() => migrateLibrary({ ...library, boards: [{ ...library.boards[0], tiles: [] }] })).toThrow();
   });
-  it('defaults automatic speech for older libraries while preserving photos and board content', () => {
+  it('keeps a saved empty workspace, its language choices, and completed clarification turns', () => {
     const library = starterLibrary();
-    library.boards[0].tiles[0].illustration = { kind: 'photo', assetId: 'cow-photo', zoom: 1, x: 0, y: 0 };
-    const { autoSpeech: _autoSpeech, ...settings } = library.settings;
-    expect(migrateLibrary({ ...library, settings })).toEqual(library);
-  });
-  it('round-trips explicitly saved progress without retaining provider operation state', () => {
-    const progress = { prompt: 'Make the cow green', history: [{ prompt: 'Cow', reply: 'A farm board.' }], draft: { boardId: null, baseRevision: null, proposal: draft, timing: { draftMs: 100, resolveMs: 0, templateHit: false }, speech: [] }, picturePolicy: defaultPicturePolicy, clarifying: false };
-    const library = migrateLibrary({ ...starterLibrary(), boardCreationDraft: progress });
-    expect(library.boardCreationDraft).toEqual({ ...progress, draft: { boardId: null, baseRevision: null, proposal: draft } });
-    expect(migrateLibrary(JSON.parse(JSON.stringify(library)))).toEqual(library);
-    expect(boardCreationDraftSchema.parse({ ...progress, draft: null }).prompt).toBe(progress.prompt);
-  });
-  it('rejects empty creation progress and proposals for an existing board', () => {
-    const empty = { prompt: '   ', history: [], draft: null, picturePolicy: defaultPicturePolicy, clarifying: false };
-    expect(boardCreationDraftSchema.safeParse(empty).success).toBe(false);
-    expect(boardCreationDraftSchema.safeParse({ ...empty, prompt: 'Cow' }).success).toBe(true);
-    expect(boardCreationDraftSchema.safeParse({ ...empty, draft: { boardId: 'saved-board', baseRevision: 0, proposal: draft } }).success).toBe(false);
-    expect(boardCreationDraftSchema.safeParse({ ...empty, draft: { boardId: null, baseRevision: null, proposal: { ...draft, tiles: [] } } }).success).toBe(false);
+    const board = { ...library.boards[0], tiles: [], picturePolicy: defaultPicturePolicy };
+    const creationDraft = { board, prompt: 'Make the cow green', history: [{ prompt: 'Cow', reply: 'Which color?' }], suggestion: null };
+    const restored = migrateLibrary(JSON.parse(JSON.stringify({ ...library, creationDraft })));
+    expect(restored.creationDraft).toEqual(creationDraft);
+    expect(restored.boards).toEqual(library.boards);
   });
 });

@@ -27,7 +27,7 @@ For a focused run, execute these steps in order and substitute the browser files
 npm run build:coverage
 npm run test:coverage
 npm run test:services -- --coverage
-npm run test:web -- --coverage tests/web/setup.spec.ts
+npm run test:web -- --coverage tests/web/landing.spec.ts
 npm run test:accounts:web -- --coverage
 npm run coverage:report
 ```
@@ -72,7 +72,7 @@ npm run test:web -- tests/web/editor-transition.spec.ts
 npm run test:web -- tests/web/app.spec.ts --grep "outside modal dismissal"
 ```
 
-Keep screenshots, traces, build logs, and ad-hoc capture code in ignored `artifacts/`, `test-results/`, or `playwright-report/`. Attach review images to the PR with the source revision and matching before/after fixtures. Maintained assertions are the regression contract; do not commit capture galleries or generated reports.
+Keep generated evidence in ignored `artifacts/`. The browser runner keeps failure screenshots and traces in `artifacts/tests/<project>/` and explicit captures in `artifacts/screenshots/`. For direct Playwright commands, pass `--config tests/playwright.config.ts` (or `tests/playwright.accounts.config.ts` for accounts). The default output directories are `artifacts/tests/web/` and `artifacts/tests/accounts/`, respectively. Attach review images to the PR with the source revision and matching before/after fixtures. Maintained assertions are the regression contract; do not commit capture galleries or generated reports.
 
 ## Service tests
 
@@ -86,7 +86,7 @@ Integration coverage includes migrations/locks, owner isolation, concurrent quot
 
 ## Live AI and device validation
 
-`npm run eval:ai` makes billable model calls for board creation/refinement and language/photo retention. `-- --filter profile` or `-- --filter setup` narrows cases. `npm run eval:pictures` checks concept/library matches; `-- --generate` permits up to six generated pictures, and `-- --animals --generate` produces an animal comparison. Picture evaluation writes its results under ignored `artifacts/picture-evaluation/`. Ordinary tests and CI never run live evaluations. Inspect the actual artwork and pronunciation; model review alone does not establish suitability for a child.
+`npm run eval:ai` makes billable model calls for board creation/refinement and language/photo retention. Use `-- --filter profile` to narrow the cases. `npm run eval:pictures` checks concept/library matches; `-- --generate` permits up to six generated pictures, and `-- --animals --generate` produces an animal comparison. Picture evaluation writes its results under ignored `artifacts/picture-evaluation/`. Ordinary tests and CI never run live evaluations. Inspect the actual artwork and pronunciation; model review alone does not establish suitability for a child.
 
 Native component tests mock React Native primitives. Browser inset/keyboard overrides verify layout constraints, not Android IME geometry. Before distribution, exercise a signed build on iPad and Android: touch/swipe/multitouch, parent holds and containment, language pronunciation, offline clips, volume/silent mode, native photo crop, background/restart recovery, and failed saves. Check status bars, cutouts, gesture/three-button navigation, long dialogs, and rotation.
 

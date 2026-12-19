@@ -1,4 +1,4 @@
-/** @file Browser tests verify creation-draft retention and guarded exits from a ready editor, reload isolation, clarification recovery, first-save recency, and write retry. */
+/** @file Browser tests check saving, discarding and resuming local creation workspaces and their pictures. */
 import { expect, test, type Page } from './test';
 import { openExistingLibrary } from './existingLibrary';
 import { openBoardPictures, waitForAiTurn } from './boardEditor';
@@ -11,7 +11,7 @@ async function saved(page: Page) {
 }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const prompt = (page: Page) => page.getByRole('textbox', { name: 'Message to AI', exact: true });
-test.beforeEach(async ({ page }) => { await openExistingLibrary(page, { voiceSources: { 'en-US': 'device', 'ru-RU': 'device' } }); });
+test.beforeEach(async ({ page }) => { await openExistingLibrary(page); });
 
 for (const exit of ['page back', 'browser back']) test(`an untouched creation asks before ${exit} and discards without adding a board`, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });

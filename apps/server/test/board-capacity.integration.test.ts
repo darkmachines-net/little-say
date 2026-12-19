@@ -1,4 +1,4 @@
-/** @file Verifies two overlapping nine-image boards, per-account limits, and shared capacity recovery with PostgreSQL. */
+/** @file Tests shared image capacity, account limits and recovery during simultaneous board and speech work. */
 
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -33,7 +33,7 @@ async function setup(env: NodeJS.ProcessEnv = {}) {
 
 function draft(name: string): GeneratedBoard {
   return { title: `${name} board`, explanation: 'Fixture board', needsClarification: false,
-    picturePolicy: { mode: 'generated', style: 'color', consistent: false }, playLanguages: ['en-US'],
+    picturePolicy: { mode: 'generated' }, playLanguages: ['en-US'],
     tiles: Array.from({ length: 9 }, (_, index) => {
       const label = `${name} geometric pattern ${index + 1}`;
       return { existingId: null, label, speech: label, language: 'en-US', translations: [], emoji: '🟠', color: 'sage',

@@ -1,4 +1,4 @@
-/** @file Browser tests verify account-header return, a primary-language canvas, per-card drafts, shared languages, background translations, protected corrections, and Accept/play handoff. Includes unified Settings navigation. */
+/** @file Browser tests verify per-card translations, manual word protection and automatic audio across languages. */
 
 import { test, expect, type Page } from './test';
 import { waitForAiTurn, openBoardLanguages } from './boardEditor';
@@ -29,7 +29,7 @@ async function openTranslations(page: Page, missingSpanish = false, legacy = fal
   board.tiles[0].translations = [{ language: 'ru-RU', label: 'Корова', speech: 'корова', source: tileSource(board.tiles[0]), origin: 'manual' }, { language: 'es-ES', label: 'Vaca', speech: 'vaca', source: tileSource(board.tiles[0]), origin: 'generated' }];
   if (missingSpanish) board.tiles[0].translations.pop();
   if (legacy) delete board.tiles[0].translations[0].origin;
-  library.settings = { ...library.settings, languageProfile: { languages: board.playLanguages, defaultLanguage: 'en-US' }, aiConsent: true, voiceSources: { 'en-US': 'ai', 'ru-RU': 'ai', 'es-ES': 'ai' }, boardLanguages: { [board.id]: 'ru-RU' } };
+  library.settings = { ...library.settings, languageProfile: { languages: board.playLanguages, defaultLanguage: 'en-US' }, aiConsent: true, boardLanguages: { [board.id]: 'ru-RU' } };
   await page.evaluate(async library => {
     const db = await new Promise<IDBDatabase>(resolve => { const request = indexedDB.open('little-say'); request.onsuccess = () => resolve(request.result); });
     await new Promise<void>((resolve, reject) => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(library, 'library'); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); }); db.close();

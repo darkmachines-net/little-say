@@ -19,7 +19,7 @@ async function setup(environment = 'test') {
   const db = await testDatabase(); cleanup.push(() => db.close());
   const adminApp = initializeApp({ projectId: project }, randomUUID()), admin = getAuth(adminApp); cleanup.push(() => deleteApp(adminApp));
   const auth = new FirebaseIdentity({ ...process.env, NODE_ENV: environment, FIREBASE_PROJECT_ID: project, FIREBASE_API_KEY: 'demo-key', FIREBASE_APP_ID: 'demo-app', FIREBASE_AUTH_PROVIDERS: 'password' });
-  const accounts = new Accounts(db.pool), app = await createServer({ provider: null, accounts, auth, secureCookies: true });
+  const accounts = new Accounts(db.pool), app = await createServer({ accounts, auth, secureCookies: true });
   cleanup.push(() => app.close());
   const email = randomUUID() + '@example.test', password = 'a long test passphrase';
   const registered = await rest('accounts:signUp', { email, password, returnSecureToken: true });

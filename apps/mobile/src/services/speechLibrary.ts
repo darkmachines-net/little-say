@@ -1,4 +1,4 @@
-/** @file Refreshes selected account-specific speech assets and reports background preparation, throttling, and connectivity waits. */
+/** @file Queues and deduplicates clip preparation, shares admission cooldowns and refreshes restored speech. */
 
 import { speechKey } from '@little-say/core/speech';
 import type { SpeechInput, SpeechAsset, Tile } from '@little-say/core';
@@ -11,7 +11,7 @@ type Dependencies = {
   /** Restore all clips or a requested subset of pronunciation keys. */
   load(keys?: ReadonlySet<string>): Promise<Record<string, SpeechAsset>>;
   /** Submit one synthesis attempt and save its resulting clip. */
-  generate(input: SpeechInput, server: string, regenerate: boolean): Promise<SpeechAsset>;
+  generate(input: SpeechInput, regenerate: boolean): Promise<SpeechAsset>;
   /** Return the minimum wait in milliseconds only for work rejected before admission. */
   admissionDelay?(error: unknown): number | undefined;
   /** Return false when the platform knows the network is offline. */
@@ -20,10 +20,9 @@ type Dependencies = {
 
 type PendingSpeech = {
   key: string;
-  server: string;
   automatic: boolean;
-  /** Start one attempt using the selected backend. */
-  run(server: string): Promise<void>;
+  /** Start one clip request when the queue admits it. */
+  run(): Promise<void>;
   /** Discard obsolete automatic work before its next attempt. */
   cancel(): void;
 };
@@ -36,8 +35,7 @@ export class SpeechLibrary {
   private jobs = new Map<string, Promise<SpeechAsset>>();
   private waiting: PendingSpeech[] = [];
   private automaticKeys = new Set<string>();
-  private automaticServer = '';
-  private cooldowns = new Map<string, { until: number; backoff: number }>();
+  private cooldown?: { until: number; backoff: number };
   private wake?: ReturnType<typeof setTimeout>;
   private preparation = 0;
   private active = 0;
@@ -85,14 +83,13 @@ export class SpeechLibrary {
   /** Return any cached clip for the current pronunciation, including while its replacement is preparing. */
   asset = (tile: Pick<Tile, 'speech' | 'language'>) => this.status(tile).asset;
   /**
-   * Schedule missing clips for the latest tile set and backend, discarding obsolete queued work.
+   * Schedule missing clips for the latest set of board tiles, discarding obsolete queued work.
    * Admission deferrals resume from the shared cooldown. Other failures require an explicit retry.
    * Resolves after scheduling, not synthesis.
    */
-  async prepare(tiles: Tile[], server: string) {
+  async prepare(tiles: Tile[]) {
     const preparation = ++this.preparation;
     this.automaticKeys = new Set(tiles.map(tile => speechKey(tileSpeech(tile))));
-    this.automaticServer = server;
     const obsolete = this.waiting.filter(job => job.automatic && !this.automaticKeys.has(job.key));
     this.waiting = this.waiting.filter(job => !obsolete.includes(job));
     obsolete.forEach(job => job.cancel());
@@ -102,7 +99,7 @@ export class SpeechLibrary {
     if (preparation !== this.preparation) return;
     for (const tile of tiles) {
       const status = this.status(tile);
-      if (status.state === 'missing') void this.generate(tile, server, false, false).catch(() => {});
+      if (status.state === 'missing') void this.generate(tile, false, false).catch(() => {});
     }
   }
   /**
@@ -110,7 +107,7 @@ export class SpeechLibrary {
    * Regeneration bypasses stored audio. Prioritized requests move ahead of automatic jobs and
    * return an error if their admission retries are exhausted.
    */
-  async generate(tile: Pick<Tile, 'speech' | 'language'>, server: string, regenerate = false, prioritize = true): Promise<SpeechAsset> {
+  async generate(tile: Pick<Tile, 'speech' | 'language'>, regenerate = false, prioritize = true): Promise<SpeechAsset> {
     const input = tileSpeech(tile);
     const key = speechKey(input);
     await this.ready;
@@ -119,7 +116,6 @@ export class SpeechLibrary {
       const waiting = this.waiting.find(job => job.key === key);
       if (prioritize && waiting) {
         waiting.automatic = false;
-        waiting.server = server;
         this.waiting = [waiting, ...this.waiting.filter(job => job !== waiting)];
         this.pump();
       }
@@ -133,21 +129,20 @@ export class SpeechLibrary {
     this.jobs.set(key, job); this.errors.delete(key);
     let throttledAttempts = 0;
     const queued: PendingSpeech = {
-      key, server, automatic: !prioritize,
-      run: async target => {
+      key, automatic: !prioritize,
+      run: async () => {
         this.active++;
         this.changed();
         let deferred = false;
         try {
-          const asset = await this.dependencies.generate(input, target, regenerate);
-          const cooldown = this.cooldowns.get(target);
-          if (cooldown && cooldown.until <= Date.now()) this.cooldowns.delete(target);
+          const asset = await this.dependencies.generate(input, regenerate);
+          if (this.cooldown && this.cooldown.until <= Date.now()) this.cooldown = undefined;
           this.assets[key] = asset;
           resolve(asset);
         } catch (error) {
           const minimumDelay = this.dependencies.admissionDelay?.(error);
           if (minimumDelay !== undefined) {
-            this.recordThrottle(target, minimumDelay);
+            this.recordThrottle(minimumDelay);
             throttledAttempts++;
             if (queued.automatic && !this.automaticKeys.has(key)) {
               queued.cancel();
@@ -180,15 +175,14 @@ export class SpeechLibrary {
     this.changed(); this.pump();
     return job;
   }
-  private serverFor(job: PendingSpeech) { return job.automatic ? this.automaticServer : job.server; }
 
-  private recordThrottle(server: string, minimumDelay: number) {
+  private recordThrottle(minimumDelay: number) {
     const now = Date.now();
-    const current = this.cooldowns.get(server);
+    const current = this.cooldown;
     // Concurrent rejections share a cooldown. A rejected attempt after it expires grows the wait.
     const backoff = current && current.until > now ? current.backoff : Math.min((current?.backoff ?? 1000) * 2, 60_000);
     const until = now + Math.max(minimumDelay, backoff);
-    this.cooldowns.set(server, { until: Math.max(until, current?.until ?? 0), backoff });
+    this.cooldown = { until: Math.max(until, current?.until ?? 0), backoff };
   }
 
   private pump() {
@@ -197,20 +191,14 @@ export class SpeechLibrary {
     const online = this.dependencies.isOnline?.() !== false;
     const now = Date.now();
     while (this.active < 2 && this.waiting.length) {
-      let next = Infinity;
-      const index = this.waiting.findIndex(job => {
-        if (!online && job.automatic) return false;
-        const cooldown = this.cooldowns.get(this.serverFor(job));
-        if (!cooldown || cooldown.until <= now) return true;
-        next = Math.min(next, cooldown.until);
-        return false;
-      });
-      if (index === -1) {
-        if (Number.isFinite(next)) this.wake = setTimeout(() => this.pump(), Math.min(next - now, 2_147_483_647));
+      const index = this.waiting.findIndex(job => online || !job.automatic);
+      if (index === -1) return;
+      if (this.cooldown && this.cooldown.until > now) {
+        this.wake = setTimeout(() => this.pump(), Math.min(this.cooldown.until - now, 2_147_483_647));
         return;
       }
       const [job] = this.waiting.splice(index, 1);
-      void job.run(this.serverFor(job));
+      void job.run();
     }
   }
 }

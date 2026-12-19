@@ -1,4 +1,4 @@
-/** @file Browser tests exercise grouped Settings, language limits, About, Web Audio after media migration, offline links, and email-account entry navigation. */
+/** @file Browser tests exercise settings navigation, language choices, automatic speech and account management. */
 
 import { test, expect, type Page } from './test';
 import { openBoardLanguages } from './boardEditor';
@@ -158,7 +158,7 @@ test('simple-list controls support keyboard search, explicit editing, language l
 });
 
 test('boards inherit user languages and only offer a persistent play subset with a route back to Settings', async ({ page }) => {
-  await openExistingLibrary(page, { voiceSources: { 'en-US': 'device', 'es-ES': 'device', 'fr-FR': 'device', 'de-DE': 'device' } });
+  await openExistingLibrary(page);
   await page.goto('/app/settings/languages');
   await addUserLanguage(page, 'span', 'Spanish');
   await mkdir('artifacts/screenshots/languages', { recursive: true });
@@ -223,7 +223,7 @@ test('boards inherit user languages and only offer a persistent play subset with
   await expect(page.getByRole('checkbox', { name: 'Play language Italian', exact: true })).toBeChecked();
 });
 
-test('retired media links show the overview and saved overrides return to default AI speech', async ({ page }) => {
+test('media links show the overview and cached speech plays automatically', async ({ page }) => {
   await mockVoices(page);
   const wave = pcmToWav(Buffer.alloc(24000));
   const id = createHash('sha256').update(wave).digest('hex');
@@ -233,7 +233,7 @@ test('retired media links show the overview and saved overrides return to defaul
     await route.fulfill({ json: { text: input.text, language: input.language, id, cacheHit: false } });
   });
   await page.route('**/api/speech/*.wav', route => route.fulfill({ body: wave, contentType: 'audio/wav' }));
-  await openExistingLibrary(page, { autoSpeech: false, voiceSources: { 'en-US': 'device' }, voices: { 'en-US': 'missing-voice' }, pictureDefaults: { mode: 'emoji', style: 'line', consistent: true } });
+  await openExistingLibrary(page);
   await expect.poll(() => requested.includes('en-US') && requested.includes('ru-RU')).toBe(true);
   await expect.poll(() => page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>(resolve => { const r = indexedDB.open('little-say'); r.onsuccess = () => resolve(r.result); });
@@ -244,12 +244,6 @@ test('retired media links show the overview and saved overrides return to defaul
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
     for (const label of ['Voices', 'Pictures']) await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0);
   }
-  const settings = await page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>(resolve => { const r = indexedDB.open('little-say'); r.onsuccess = () => resolve(r.result); });
-    return new Promise<any>(resolve => { const r = db.transaction('state').objectStore('state').get('library'); r.onsuccess = () => { db.close(); resolve(r.result.settings); }; });
-  });
-  expect(settings.voiceSources).toEqual({}); expect(settings.voices).toEqual({});
-  expect(settings.autoSpeech).toBe(true); expect(settings.pictureDefaults).toBeUndefined();
   await page.getByRole('button', { name: 'Boards', exact: true }).click();
   await page.getByRole('button', { name: 'Play Farmyard friends', exact: true }).click();
   await page.getByRole('button', { name: 'Cow', exact: true }).click();

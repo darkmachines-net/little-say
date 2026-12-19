@@ -1,4 +1,4 @@
-/** @file Validates backend URLs and resolves the configured, development, or service origin. */
+/** @file Validates development and built-in API origins for native and web clients. */
 
 /** Trim trailing slashes and reject non-HTTP URLs, embedded credentials, queries, or fragments. */
 function normalizeBackendUrl(value: string) {
@@ -9,10 +9,9 @@ function normalizeBackendUrl(value: string) {
 }
 
 /**
- * Use a development build override or the built-in service origin. Legacy device addresses are ignored.
+ * Prefer a development override, otherwise require a configured native or web service origin.
  */
-export function resolveBackendUrl(_legacyAddress: string, developmentUrl: string, serviceOrigin?: string) {
-  // A saved deployment address must never silently divert a local development session.
+export function resolveBackendUrl(developmentUrl: string, serviceOrigin?: string) {
   if (developmentUrl.trim()) return normalizeBackendUrl(developmentUrl);
   if (serviceOrigin) return normalizeBackendUrl(serviceOrigin);
   throw new Error('Little Say’s service is not configured in this build. Please install an updated version.');

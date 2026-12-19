@@ -43,7 +43,9 @@ try {
   const pool = new pg.Pool({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE });
   try { await pool.query('CREATE DATABASE little_say_test'); } finally { await pool.end(); }
   if (!stopping) {
-    const args = browser || allWeb ? [require.resolve('@playwright/test/cli'), 'test', '--config', browser ? 'playwright.accounts.config.ts' : 'playwright.config.ts'] : [fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url)), 'run', '--config', 'vitest.integration.config.ts'];
+    const args = browser || allWeb
+      ? [require.resolve('@playwright/test/cli'), 'test', '--config', browser ? 'tests/playwright.accounts.config.ts' : 'tests/playwright.config.ts']
+      : [fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url)), 'run', '--config', 'tests/vitest.integration.config.ts'];
     args.push(...process.argv.slice(2).filter(value => !['--browser', '--web'].includes(value) && !(coverage && value === '--coverage')));
     child = spawn(process.execPath, args, { cwd: root, env, stdio: 'inherit', windowsHide: true });
     process.exitCode = await new Promise<number>((done, reject) => { child!.once('error', reject); child!.once('exit', code => done(code ?? 1)); });

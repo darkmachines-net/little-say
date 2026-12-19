@@ -17,7 +17,7 @@ npm run release -- plan --profile beta
 
 ## Development and manual release
 
-Every push to protected `master` runs [Development](../../.github/workflows/development.yml). Android and iOS prepare concurrently against the existing backend, reusing compatible clients and skipping unchanged inputs. Shared prompt changes affect both mobile platforms and the server. Server prompts only affect the server.
+Every push to protected `master` runs [Development](../../.github/workflows/development.yml). Android and iOS prepare concurrently against the existing backend, reusing compatible clients and skipping unchanged inputs. Shared package changes affect both mobile platforms and the server. Prompt resources affect only the server.
 
 Install the Dev client linked in the workflow summary when a native build was needed. Open the summary's development-update QR code, or refresh Updates in the client and select the published update, to test the exact source commit shown. Native compatibility still uses fingerprint runtimes: an old client cannot run a bundle requiring new native inputs.
 

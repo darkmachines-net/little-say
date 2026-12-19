@@ -1,4 +1,4 @@
-/** @file Browser tests verify editor typing, open-canvas account entry, Settings, dialogs, and play controls stay inside changing system-bar/cutout insets. */
+/** @file Browser tests verify account entry, Home actions, editing and modal controls stay within safe-area insets. */
 
 import { test, expect, type Locator, type Page } from './test';
 import { mkdir } from 'node:fs/promises';
@@ -20,7 +20,7 @@ async function expectInsideSafeArea(control: Locator, page: Page, insets: Insets
   }).toBe(true);
 }
 
-test('account and setup navigation stay within system bars', async ({ page, context }) => {
+test('account entry and empty Home actions stay within system bars', async ({ page, context }) => {
   await page.setViewportSize(portrait);
   const device = await context.newCDPSession(page);
   await device.send('Emulation.setSafeAreaInsetsOverride', { insets: bars });
@@ -37,10 +37,10 @@ test('account and setup navigation stay within system bars', async ({ page, cont
   await mkdir('artifacts/screenshots/accounts', { recursive: true });
   await page.screenshot({ path: 'artifacts/screenshots/accounts/welcome-phone.png', animations: 'disabled' });
   await openSignedInApp(page);
-  await expectInsideSafeArea(page.getByRole('heading', { name: 'Choose your languages', exact: true }), page, bars);
-  const next = page.getByRole('button', { name: 'Continue', exact: true });
-  await next.scrollIntoViewIfNeeded();
-  await expectInsideSafeArea(next, page, bars);
+  await expectInsideSafeArea(page.getByRole('button', { name: 'Settings', exact: true }), page, bars);
+  const create = page.getByRole('button', { name: 'New board', exact: true });
+  await create.scrollIntoViewIfNeeded();
+  await expectInsideSafeArea(create, page, bars);
 });
 
 test('Settings navigation stays safe while scrolling and rotating its pages', async ({ page, context }) => {
@@ -110,7 +110,7 @@ test('editor keeps a fixed composer and live preview safe through repeated keybo
   await page.setViewportSize({ width: 390, height: 844 });
   const device = await context.newCDPSession(page);
   await device.send('Emulation.setSafeAreaInsetsOverride', { insets: bars });
-  await openExistingLibrary(page, { voiceSources: { 'en-US': 'device' } });
+  await openExistingLibrary(page);
   const reply = 'Which animals and sounds would you like to keep on this board? '.repeat(35);
   await page.route('**/api/boards/propose', route => route.fulfill({ json: {
     boardId: route.request().postDataJSON().board.id,

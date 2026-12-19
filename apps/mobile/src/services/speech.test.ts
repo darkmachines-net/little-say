@@ -1,4 +1,4 @@
-/** @file Checks native and web voice selection and how each device speech engine settles the playback queue. */
+/** @file Checks automatic voice matching and playback queue completion on native and web speech engines. */
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { starterLibrary } from '../../../../tests/fixtures/library';
@@ -18,19 +18,18 @@ const exact = { identifier: 'exact', name: 'American', language: 'en-US', localS
 const voices = [spanish, remote, regional, exact];
 
 for (const [platform, adapter] of [['native', native], ['web', web]] as const) {
-  it(`selects a compatible saved ${platform} voice, then a local voice, then a remote fallback`, () => {
-    expect(adapter.matchingVoice(tile, voices, { 'en-US': 'regional' })).toBe(regional);
-    expect(adapter.matchingVoice(tile, voices, { 'en-US': 'spanish' })).toBe(exact);
-    expect(adapter.matchingVoice(tile, [remote, regional], {})).toBe(regional);
-    expect(adapter.matchingVoice(tile, [spanish, remote], {})).toBe(remote);
-    expect(adapter.matchingVoice(tile, [spanish], {})).toBeUndefined();
+  it(`prefers a local ${platform} voice matching the locale, then the language, before a remote fallback`, () => {
+    expect(adapter.matchingVoice(tile, voices)).toBe(exact);
+    expect(adapter.matchingVoice(tile, [remote, regional])).toBe(regional);
+    expect(adapter.matchingVoice(tile, [spanish, remote])).toBe(remote);
+    expect(adapter.matchingVoice(tile, [spanish])).toBeUndefined();
   });
 }
 
 it('passes the spoken word and voice ID to Expo and recovers from a device error', async () => {
   expo.getAvailableVoicesAsync.mockResolvedValue(voices);
   const change = vi.fn(), failure = vi.fn();
-  const queue = native.speechQueue(await native.getVoices(), {}, change, failure);
+  const queue = native.speechQueue(await native.getVoices(), change, failure, () => undefined);
   queue.enqueue(tile);
   expect(expo.speak).toHaveBeenCalledWith('One', expect.objectContaining({ language: 'en-US', voice: 'exact' }));
   expo.speak.mock.calls[0][1].onError();
@@ -47,7 +46,7 @@ it('maps browser voices back to the actual device voice and completes on the utt
     /** Retain the word passed to the browser for inspection. */
     constructor(readonly text: string) {}
   });
-  const queue = web.speechQueue(await web.getVoices(), {}, change, vi.fn());
+  const queue = web.speechQueue(await web.getVoices(), change, vi.fn(), () => undefined);
   queue.enqueue(tile);
   const utterance = speak.mock.calls[0][0];
   expect(utterance).toMatchObject({ text: 'One', lang: 'en-US' });

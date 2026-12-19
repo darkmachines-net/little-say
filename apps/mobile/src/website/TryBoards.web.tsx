@@ -1,4 +1,4 @@
-/** @file Offers disposable starter boards using ordinary cached speech and device fallback without account or generation services. */
+/** @file Offers read-only English starter boards with public cached speech and device fallback. */
 
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
@@ -16,8 +16,7 @@ import { styles, theme } from '../ui/theme';
 import { useTrialSpeech } from './useTrialSpeech.web';
 
 const settings: Settings = {
-  backendUrl: '', voices: {}, activeBoardId: null, aiConsent: false, autoSpeech: false,
-  voiceSources: { 'en-US': 'ai' }, languageProfile: { languages: ['en-US'], defaultLanguage: 'en-US' },
+  activeBoardId: null, aiConsent: false, languageProfile: { languages: ['en-US'], defaultLanguage: 'en-US' },
 };
 const keepLanguage = async () => {};
 

@@ -1,4 +1,4 @@
-/** @file Verifies origin-bound account requests, scoped speech refresh, single-pass unchanged assets, shared-device isolation, transfer integrity, complete backups, and retry-safe conflict copies. */
+/** @file Checks pinned account requests, verified media transfer, conflict retries and account cleanup. */
 
 import { beforeEach, expect, it, vi } from 'vitest';
 import { starterLibrary } from '../../../../tests/fixtures/library';
@@ -17,21 +17,21 @@ beforeEach(() => { vi.clearAllMocks(); mocks.audio.mockResolvedValue({}); mocks.
 
 it('pins native credentials to the original server even when backend configuration changes', async () => {
   await accountRequest(session, '/logout', {});
-  expect(mocks.request).toHaveBeenCalledWith(session.server, '/api/account/logout', expect.objectContaining({ credentials: 'include', headers: expect.objectContaining({ Authorization: 'Bearer native-token', 'X-Little-Say-Account': session.account.id }) }), undefined, true);
+  expect(mocks.request).toHaveBeenCalledWith('/api/account/logout', expect.objectContaining({ server: session.server, credentials: 'include', headers: expect.objectContaining({ Authorization: 'Bearer native-token', 'X-Little-Say-Account': session.account.id }) }));
 });
 
 it('does not publish a backup when an asset upload fails', async () => {
   const library = starterLibrary(); library.boards = [library.boards[0]];
   library.boards[0].tiles[0].illustration = { kind: 'photo', assetId: 'photo', zoom: 1, x: 0, y: 0 };
   mocks.read.mockResolvedValue(new Uint8Array([1, 2, 3]));
-  mocks.request.mockImplementation(async (_server, path, init) => {
+  mocks.request.mockImplementation(async (path, init) => {
     if (path === '/api/account/backup' && init.method === 'GET') return { revision: 0, boards: [], assets: [] };
     throw new Error('Offline');
   });
   const before = structuredClone(library);
   await expect(syncAccount(library, session, signal())).rejects.toThrow('Offline');
   expect(library).toEqual(before);
-  expect(mocks.request.mock.calls.some(([, path, init]) => path === '/api/account/backup' && init.method === 'POST')).toBe(false);
+  expect(mocks.request.mock.calls.some(([path, init]) => path === '/api/account/backup' && init.method === 'POST')).toBe(false);
 });
 
 it('reads an unchanged local asset only once and limits speech lookup to referenced keys', async () => {
@@ -56,7 +56,7 @@ it('reports only verified speech writes to the playback refresh', async () => {
   const key = [...boardAssetKeys([board]).speech][0];
   const hash = '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81';
   const snapshot = { revision: 1, boards: [board], assets: [{ kind: 'speech', key, id: hash, hash }] };
-  mocks.request.mockImplementation(async (_server, path) => path === '/api/account/backup' ? snapshot : { data: 'AQID' });
+  mocks.request.mockImplementation(async (path) => path === '/api/account/backup' ? snapshot : { data: 'AQID' });
   const keys = new Set<string>();
   await syncAccount(library, session, signal(), keys);
   expect(mocks.write).toHaveBeenCalledOnce();
@@ -66,7 +66,7 @@ it('reports only verified speech writes to the playback refresh', async () => {
 it('rejects corrupted remote bytes before writing files or accepting a backup', async () => {
   const library = starterLibrary(); const board = library.boards[0]; library.boards = [];
   board.tiles[0].illustration = { kind: 'photo', assetId: 'photo', zoom: 1, x: 0, y: 0 };
-  mocks.request.mockImplementation(async (_server, path) => path === '/api/account/backup' ? { revision: 1, boards: [board], assets: [{ kind: 'photo', id: 'photo', hash: 'a'.repeat(64) }] } : { data: 'aGVsbG8=' });
+  mocks.request.mockImplementation(async (path) => path === '/api/account/backup' ? { revision: 1, boards: [board], assets: [{ kind: 'photo', id: 'photo', hash: 'a'.repeat(64) }] } : { data: 'aGVsbG8=' });
   await expect(syncAccount(library, session, signal())).rejects.toThrow('verification');
   expect(mocks.write).not.toHaveBeenCalled(); expect(library.boards).toEqual([]);
 });
@@ -76,7 +76,7 @@ it('retries a lost commit response without duplicating conflict boards', async (
   library.sync = { accountId: session.account.id, server: session.server, savedAt: '', snapshot: { revision: 1, boards: structuredClone(library.boards), assets: [] } };
   library.boards[0].title = 'Local edit';
   let remote: SyncSnapshot = { revision: 2, boards: [{ ...library.boards[0], title: 'Remote edit' }], assets: [] };
-  mocks.request.mockImplementation(async (_server, _path, init) => {
+  mocks.request.mockImplementation(async (_path, init) => {
     if (init.method === 'GET') return remote;
     remote = { ...JSON.parse(init.body), revision: remote.revision + 1 };
     throw new Error('Response lost');
@@ -106,7 +106,7 @@ it('never merges or uploads boards or private assets belonging to another accoun
   const result = await syncAccount(library, session, signal());
   expect(result).toEqual(remote);
   expect(mocks.read).not.toHaveBeenCalled();
-  expect(mocks.request.mock.calls.filter(([, , init]) => init.method === 'POST')).toEqual([]);
+  expect(mocks.request.mock.calls.filter(([, init]) => init.method === 'POST')).toEqual([]);
 });
 
 it('prunes local photos, pictures, and speech clips not referenced by retained boards', async () => {

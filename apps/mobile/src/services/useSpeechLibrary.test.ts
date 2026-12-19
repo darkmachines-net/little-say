@@ -1,4 +1,4 @@
-/** @file Exercises automatic clip planning, browser reconnection, response identity, and sign-out during admission delays. */
+/** @file Exercises missing translations, browser reconnection, clip identity and sign-out during admission delays. */
 
 import React, { act } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -7,8 +7,8 @@ import { editTileTranslation, speechKey, type Library } from '@little-say/core';
 import { starterLibrary } from '../../../../tests/fixtures/library';
 import { useSpeechLibrary } from './useSpeechLibrary';
 
-const save = vi.hoisted(() => vi.fn());
-vi.mock('../data/storage', () => ({ loadSpeechAssets: async () => ({}), saveSpeechAsset: save }));
+const { load, save } = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn() }));
+vi.mock('../data/storage', () => ({ loadSpeechAssets: load, saveSpeechAsset: save }));
 vi.mock('react-native', () => ({ Platform: { OS: 'web' }, AppState: { addEventListener: () => ({ remove: vi.fn() }) } }));
 vi.mock('expo-constants', () => ({ default: {} }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'request-id' }));
@@ -38,9 +38,9 @@ afterEach(async () => {
 
 async function mount() {
   const library = starterLibrary({ languages: ['en-US', 'es-ES', 'fr-FR'], defaultLanguage: 'en-US' });
-  library.settings.voiceSources = { 'en-US': 'device' };
   const board = library.boards[0];
   const cow = { ...board.tiles[0], languageMode: 'board' as const };
+  load.mockResolvedValue({ [speechKey({ text: cow.speech, language: cow.language })]: { id: 'b'.repeat(64), uri: 'blob:cow' } });
   const spanish = editTileTranslation(cow, 'es-ES', { label: 'Vaca', speech: 'Vaca' });
   board.tiles = [editTileTranslation(spanish, 'fr-FR', { label: 'Vache', speech: 'Vache' })];
   board.playLanguageSubset = ['es-ES'];
@@ -48,7 +48,7 @@ async function mount() {
   await act(async () => { screen = create(React.createElement(Harness, { library })); });
 }
 
-it('waits for reconnection and prepares only AI pronunciations in the board’s play subset', async () => {
+it('waits for reconnection and prepares only missing pronunciations in the board’s play subset', async () => {
   const network = { onLine: false };
   vi.stubGlobal('navigator', network);
   request.mockResolvedValue(Response.json({ ...word, id, cacheHit: true }));
