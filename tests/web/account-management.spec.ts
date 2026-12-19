@@ -1,5 +1,5 @@
-/** @file Verifies Settings account groups, offline/startup-failure recovery, management history, and credential lifetimes with isolated services. */
-import { expect, test } from '@playwright/test';
+/** @file Browser tests verify Settings account groups, offline/startup-failure recovery, management history, and credential lifetimes with isolated services. */
+import { expect, test } from './test';
 import { openSignedInApp } from './accountFixture';
 
 test('Settings groups account actions without a backup status card and management pages support history without retaining credentials', async ({ page }) => {

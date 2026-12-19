@@ -1,6 +1,6 @@
-/** @file Verifies account entry, Home actions, editing and modal controls stay within safe-area insets. */
+/** @file Browser tests verify account entry, Home actions, editing and modal controls stay within safe-area insets. */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from './test';
 import { mkdir } from 'node:fs/promises';
 import { openSignedInApp } from './accountFixture';
 import { openExistingLibrary } from './existingLibrary';

@@ -1,6 +1,6 @@
-/** @file Verifies word previews during lookup and durable saving of downloaded pictures when generation stops. */
+/** @file Browser tests verify word previews during lookup and durable saving of downloaded pictures when generation stops. */
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { waitForAiTurn } from './boardEditor';
 import { openExistingLibrary } from './existingLibrary';
 import seeds from '../../apps/server/src/pictures/data/picture-seeds.json' with { type: 'json' };

@@ -1,6 +1,6 @@
-/** @file Checks authenticated board creation, backup recovery on Home, private media and account isolation. */
+/** @file Browser tests check authenticated board creation, backup recovery on Home, private media and account isolation. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, measurePage, type Page } from './test';
 import { createHash, randomUUID } from 'node:crypto';
 import { createTestAccount, openSignedInApp } from './accountFixture';
 import { starterLibrary } from '../fixtures/library';
@@ -106,6 +106,7 @@ test('accounts restore all asset types to a fresh device and merge offline confl
   test.setTimeout(120000);
   const username = `family_${randomUUID().slice(0, 8)}@example.test`;
   const second = await browser.newContext(); const other = await second.newPage();
+  const flush = await measurePage(other);
   try {
     // Keep the owned photo/picture/speech fixture fixed while app defaults allow automatic AI audio.
     for (const device of [page, other]) await device.route('**/api/speech', route => route.fulfill({ status: 503, json: { error: 'Synthetic unavailable speech' } }));
@@ -203,7 +204,7 @@ test('accounts restore all asset types to a fresh device and merge offline confl
     await expect(other.getByRole('heading', { name: 'Little Say: Learn to Talk!', exact: true })).toBeVisible();
     await expect(other.getByRole('button', { name: 'Play Edited on tablet', exact: true })).toHaveCount(0);
     expect(await other.evaluate(() => localStorage.getItem('little-say-firebase-account'))).toBeNull();
-  } finally { await second.close(); }
+  } finally { await flush?.(); await second.close(); }
 });
 
 test('sign-in centers sync progress on Home and retry opens an empty library ready for creation', async ({ page }) => {
@@ -260,6 +261,7 @@ test('cross-tab changes and injected device settings cannot redirect a backup', 
   await refresh.click(); await expect(refresh).toBeEnabled();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const other = await context.newPage();
+  const flush = await measurePage(other);
   try {
     await other.goto('/app');
     await other.getByRole('button', { name: /^(Settings|Sign in \/ Register)$/ }).click();
@@ -292,5 +294,5 @@ test('cross-tab changes and injected device settings cannot redirect a backup', 
     await other.goto('/app/settings/backup');
     await expect(other.getByText('Up to date', { exact: true })).toBeVisible();
     expect(sent).toEqual([]);
-  } finally { await other.close(); }
+  } finally { await flush?.(); await other.close(); }
 });

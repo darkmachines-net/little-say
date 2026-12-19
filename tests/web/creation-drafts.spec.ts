@@ -1,5 +1,5 @@
-/** @file Checks saving, discarding and resuming local creation workspaces and their pictures. */
-import { expect, test, type Page } from '@playwright/test';
+/** @file Browser tests check saving, discarding and resuming local creation workspaces and their pictures. */
+import { expect, test, type Page } from './test';
 import { openExistingLibrary } from './existingLibrary';
 import { openBoardPictures, waitForAiTurn } from './boardEditor';
 

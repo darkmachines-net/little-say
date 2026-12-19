@@ -1,4 +1,4 @@
-/** @file Protects balanced occupied rows, usable bounds, compact preview scrolling, and rotation hit geometry. */
+/** @file Checks balanced rows, minimum touch targets, non-overlapping hit geometry, and preview scrolling. */
 
 import { describe, expect, it } from 'vitest';
 import { gridLayout } from './boardLayout';
@@ -63,6 +63,14 @@ describe('balanced board geometry', () => {
       }
     }
     expect(gridLayout(24, 300, 80, 8, options).height).toBeGreaterThan(80);
+  });
+
+  it('fits two minimum-size targets and the gap only when the full width is available', () => {
+    expect(gridLayout(2, 100, 44, 12).rects).toEqual([
+      { x: 0, y: 0, width: 44, height: 44 },
+      { x: 56, y: 0, width: 44, height: 44 },
+    ]);
+    expect(gridLayout(2, 99, 44, 12).fits).toBe(false);
   });
 
   it('reports impossible or unmeasured bounds without rendering undersized targets', () => {

@@ -1,6 +1,6 @@
-/** @file Exercises settings navigation, language choices, automatic speech and account management. */
+/** @file Browser tests exercise settings navigation, language choices, automatic speech and account management. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { openBoardLanguages } from './boardEditor';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';

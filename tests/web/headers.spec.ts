@@ -1,6 +1,6 @@
-/** @file Checks responsive headers and actions across account entry, empty Home, Settings and the editor. */
+/** @file Browser tests check responsive headers and actions across account entry, empty Home, Settings and the editor. */
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 import { mkdir } from 'node:fs/promises';
 import { openExistingLibrary } from './existingLibrary';
 import { openBoardLanguages, openBoardPictures } from './boardEditor';

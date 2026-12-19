@@ -1,6 +1,6 @@
 /**
  * @file Runs browser scenarios against an isolated local server with AI credentials disabled and
- * failure output under artifacts/tests; speech scenarios also run in Firefox for desktop audio.
+ * optional coverage and failure artifacts under artifacts/tests. Firefox also checks desktop audio.
  */
 
 import { defineConfig } from '@playwright/test';
@@ -13,6 +13,7 @@ export default defineConfig({
   outputDir: resolve(root, process.env.TEST_RESULTS_DIR || 'artifacts/tests/web'),
   testDir: './web', fullyParallel: false, workers: 1, timeout: 45000,
   testIgnore: 'accounts.spec.ts',
+  globalTeardown: process.env.TEST_COVERAGE_DIR ? resolve(root, 'scripts/test-coverage/flush.ts') : undefined,
   expect: { timeout: 7000 },
   use: { baseURL: origin, viewport: { width: 1180, height: 900 }, screenshot: 'only-on-failure', trace: 'retain-on-failure', serviceWorkers: 'allow' },
   projects: [

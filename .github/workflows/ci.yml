@@ -1,4 +1,4 @@
-# Validates Terraform and mocked readiness plans, builds and lints the app, and tests with virtual audio.
+# Validates Terraform and mocked readiness plans, builds and lints the app, and combines unit, service and selected browser coverage.
 name: Check
 on:
   pull_request:
@@ -41,15 +41,15 @@ jobs:
           done
       - name: Test readiness alerts with mock providers
         run: terraform -chdir=deploy/gcp test
-      - run: npm run build
-      - name: Pass production builds to Tests
+      - run: npm run build:coverage
+      - name: Pass source-mapped test builds to Tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-build
           # The common apps/ root is restored by the Tests job.
           path: |
-            apps/server/dist/
-            apps/mobile/dist/
+            apps/server/coverage/
+            apps/mobile/coverage/
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
@@ -65,14 +65,14 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Restore production builds
+      - name: Restore source-mapped test builds
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-build
           path: apps
       - run: npm run test:release
-      - run: npm test
-      - run: npm run test:services
+      - run: npm run test:coverage
+      - run: npm run test:services -- --coverage
       - run: npx playwright install --with-deps chromium firefox
       - name: Provide audio output for headless browsers
         # Firefox needs an output device to resume Web Audio even when decoding succeeds.
@@ -81,12 +81,12 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=little_say_test_audio
           pactl set-default-sink little_say_test_audio
-      - name: Validate speech in Chromium and Firefox
-        run: npm run test:web -- tests/web/speech.spec.ts
-      - run: npm run test:web -- tests/web/safe-area.spec.ts
+      - name: Validate public entry, starter boards and cross-browser speech
+        run: npm run test:web -- --coverage tests/web/speech.spec.ts tests/web/landing.spec.ts tests/web/trial.spec.ts tests/web/starterBoards.spec.ts
+      - run: npm run test:web -- --coverage tests/web/safe-area.spec.ts
       - name: Validate board navigation in Chromium
         id: board_navigation
-        run: npm run test:web -- tests/web/editor-transition.spec.ts
+        run: npm run test:web -- --coverage tests/web/editor-transition.spec.ts
       - name: Retain board navigation screenshots for review
         if: ${{ !cancelled() && steps.board_navigation.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -97,7 +97,7 @@ jobs:
           retention-days: 14
       - name: Validate Settings in Chromium
         id: settings
-        run: npm run test:web -- tests/web/settings.spec.ts
+        run: npm run test:web -- --coverage tests/web/settings.spec.ts
       - name: Retain Settings screenshots for review
         if: ${{ !cancelled() && steps.settings.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -106,10 +106,10 @@ jobs:
           path: artifacts/screenshots/settings/*.png
           if-no-files-found: warn
           retention-days: 14
-      - run: npm run test:accounts:web
+      - run: npm run test:accounts:web -- --coverage
       - name: Conversation end-to-end checks
         id: conversation
-        run: npm run test:web -- tests/web/conversation.spec.ts tests/web/creation-drafts.spec.ts
+        run: npm run test:web -- --coverage tests/web/conversation.spec.ts tests/web/creation-drafts.spec.ts
       - name: Retain conversation screenshots for review
         if: ${{ !cancelled() && steps.conversation.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -119,4 +119,15 @@ jobs:
             artifacts/screenshots/unified-editor-*.png
             artifacts/screenshots/editor-typing-*.png
           if-no-files-found: error
+          retention-days: 7
+      - name: Combine line coverage for the selected suites
+        run: npm run coverage:report
+      - name: Retain coverage reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-coverage
+          path: artifacts/coverage/
+          if-no-files-found: warn
+          overwrite: true
           retention-days: 7

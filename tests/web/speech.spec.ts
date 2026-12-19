@@ -1,6 +1,6 @@
-/** @file Verifies complete Web Audio clip starts and output reuse, offline speech, generated-audio controls, fallback, and Accept/play handoff. */
+/** @file Browser tests verify complete Web Audio clip starts and output reuse, offline speech, generated-audio controls, fallback, and Accept/play handoff. */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from './test';
 import { waitForAiTurn } from './boardEditor';
 import { createHash } from 'node:crypto';
 import { pcmToWav } from '../../apps/server/src/synthesis';

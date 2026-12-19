@@ -1,6 +1,6 @@
-/** @file Exercises account activity and explicit retry after a board admission cooldown in the browser. */
+/** @file Browser tests exercise account activity and explicit retry after a board admission cooldown in the browser. */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from './test';
 import { openExistingLibrary } from './existingLibrary';
 
 test('shows pending account work and lets a parent edit the prompt before sending again', async ({ page }) => {

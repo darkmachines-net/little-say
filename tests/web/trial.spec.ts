@@ -1,6 +1,6 @@
-/** @file Verifies seeded speech through ordinary API routes, on-demand playback, fallback, mutation gates, account links, and data isolation. */
+/** @file Browser tests verify seeded speech through ordinary API routes, on-demand playback, fallback, mutation gates, account links, and data isolation. */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from './test';
 import { randomUUID } from 'node:crypto';
 import audio from '../../apps/server/seeds/speech/manifest.json' with { type: 'json' };
 

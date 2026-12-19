@@ -1,6 +1,6 @@
-/** @file Exercises prepared board batches, manual card and board changes, progressive previews and offline retention. */
+/** @file Browser tests exercise prepared board batches, manual card and board changes, progressive previews and offline retention. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { waitForAiTurn, openBoardPictures } from './boardEditor';
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';

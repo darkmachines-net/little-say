@@ -1,7 +1,7 @@
-/** @file Verifies editor/play handoff, unlock timing and cancellation recovery, durable saves, motion, and speech safeguards. */
+/** @file Browser tests verify editor/play handoff, unlock timing and cancellation recovery, durable saves, motion, and speech safeguards. */
 
 import { mkdir } from 'node:fs/promises';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { openBoardLanguages } from './boardEditor';
 import { openExistingLibrary } from './existingLibrary';
 

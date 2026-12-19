@@ -1,6 +1,6 @@
-/** @file Verifies photo import and crop consistency through the editor, unobstructed dashboard previews, and offline playback. */
+/** @file Browser tests verify photo import and crop consistency through the editor, unobstructed dashboard previews, and offline playback. */
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './test';
 import { mkdir } from 'node:fs/promises';
 import { openExistingLibrary } from './existingLibrary';
 

@@ -1,10 +1,7 @@
-/**
- * @file Verifies touch hit testing, latest-pending speech, one-second parent hold timing, and responsive grid
- * layout.
- */
+/** @file Verifies touch activation and cancellation, latest-pending speech, and parent hold timing. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BoardTouchController, LatestSpeechQueue, ParentExitGesture, gridLayout } from './interaction';
+import { BoardTouchController, LatestSpeechQueue, ParentExitGesture } from './interaction';
 const rects = [{ id: 'cow', x: 10, y: 10, width: 100, height: 100 }, { id: 'sheep', x: 130, y: 10, width: 100, height: 100 }];
 describe('forgiving child gestures', () => {
   it.each([
@@ -53,7 +50,7 @@ describe('bounded speech', () => {
     expect(spoken).toEqual(['old', 'new']); vi.advanceTimersByTime(20001); expect(error).toHaveBeenCalledOnce(); queue.enqueue('recovered'); expect(spoken.at(-1)).toBe('recovered'); queue.stop();
   });
 });
-describe('parent hold and fixed layout', () => {
+describe('parent hold', () => {
   it('requires the full one-second threshold before consuming a stationary hold', () => {
     const gate = new ParentExitGesture(); gate.down(1, { x: 0, y: 0 }, 0); expect(gate.up(1, 999)).toBe(false);
     gate.down(1, { x: 0, y: 0 }, 3000); expect(gate.up(1, 4000)).toBe(true); expect(gate.up(1, 6000)).toBe(false);
@@ -64,23 +61,11 @@ describe('parent hold and fixed layout', () => {
     expect(gate.advance(2000)).toBe('ready'); expect(gate.remaining(2000)).toBe(0);
     expect(gate.up(1, 1999)).toBe(true); // Readiness cannot disagree with a later clock sample.
     expect(gate.state).toBe('idle');
-    gate.down(1, { x: 0, y: 0 }, 4000); gate.move(1, { x: 13, y: 0 });
-    expect(gate.advance(6000)).toBe('idle'); expect(gate.up(1, 6000)).toBe(false);
   });
   it('movement, another contact, or a board touch cancels the hold', () => {
-    const gate = new ParentExitGesture(); gate.down(1, { x: 0, y: 0 }, 0); gate.move(1, { x: 13, y: 0 }); expect(gate.up(1, 3000)).toBe(false);
+    const gate = new ParentExitGesture(); gate.down(1, { x: 0, y: 0 }, 0); gate.move(1, { x: 13, y: 0 });
+    expect(gate.advance(3000)).toBe('idle'); expect(gate.up(1, 3000)).toBe(false);
     gate.down(1, { x: 0, y: 0 }, 0); gate.down(2, { x: 0, y: 0 }, 0); expect(gate.up(1, 3000)).toBe(false);
     gate.down(1, { x: 0, y: 0 }, 0); gate.cancel(); expect(gate.up(1, 3000)).toBe(false);
-  });
-  it.each([[768, 880], [1120, 650], [360, 670]])('fits every tile without scrolling at %i × %i', (width, height) => {
-    for (let count = 1; count <= 24; count++) {
-      const layout = gridLayout(count, width, height);
-      expect(layout.rects).toHaveLength(count);
-      for (const rect of layout.rects) {
-        expect(rect.x + rect.width).toBeLessThanOrEqual(width + 0.01);
-        expect(rect.y + rect.height).toBeLessThanOrEqual(height + 0.01);
-        expect(Math.min(rect.width, rect.height)).toBeGreaterThan(44);
-      }
-    }
   });
 });

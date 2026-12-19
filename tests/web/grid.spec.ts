@@ -1,6 +1,6 @@
-/** @file Verifies balanced grids, grouped manual actions, toolbar settings, rotation touch geometry, and compact-window recovery. */
+/** @file Browser tests verify balanced grids, grouped manual actions, toolbar settings, rotation touch geometry, and compact-window recovery. */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from './test';
 import { starterLibrary } from '../fixtures/library';
 import { openExistingLibrary } from './existingLibrary';
 

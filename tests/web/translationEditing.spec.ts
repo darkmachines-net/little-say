@@ -1,6 +1,6 @@
-/** @file Tests per-card translations, manual word protection and automatic audio across languages. */
+/** @file Browser tests verify per-card translations, manual word protection and automatic audio across languages. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { waitForAiTurn, openBoardLanguages } from './boardEditor';
 import { createHash } from 'node:crypto';
 import { tileSource } from '../../packages/core/src/schema';

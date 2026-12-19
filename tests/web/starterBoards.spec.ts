@@ -1,7 +1,7 @@
-/** @file Verifies email account creation opens playable, editable starter boards without AI generation and preserves edits/deletions across sign-in. */
+/** @file Browser tests verify email account creation opens playable, editable starter boards without AI generation and preserves edits/deletions across sign-in. */
 
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 
 test('new accounts immediately play, edit, and retain their three starter boards before verification', async ({ page }) => {
   const email = `${randomUUID()}@example.test`, password = 'a starter board passphrase';

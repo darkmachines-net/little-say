@@ -1,6 +1,6 @@
-/** @file Covers board creation, editing, playback, automatic multilingual audio and offline use in the browser. */
+/** @file Browser tests cover board creation, editing, playback, automatic multilingual audio and offline use in the browser. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './test';
 import { waitForAiTurn, openBoardLanguages } from './boardEditor';
 import { mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';

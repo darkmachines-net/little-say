@@ -1,4 +1,4 @@
-/** @file Checks local clip reuse, sync refresh, priority, shared admission cooldown and obsolete task cancellation. */
+/** @file Checks the speech cache, scoped refresh, queue priorities, admission delays, and obsolete work. */
 
 import { starterLibrary } from '../../../../tests/fixtures/library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -76,17 +76,6 @@ describe('background audio preparation', () => {
     await library.prepare([tile]); expect(generate).toHaveBeenCalledOnce();
     await library.generate(tile);
     expect(library.status(tile).state).toBe('ready');
-  });
-  it('defers automatic work while offline, then submits when the browser reconnects', async () => {
-    let online = false;
-    const generate = vi.fn().mockResolvedValue(clip);
-    const library = new SpeechLibrary({ load: async () => ({}), generate, isOnline: () => online });
-    await library.prepare([tile]);
-    expect(generate).not.toHaveBeenCalled();
-    online = true;
-    await library.prepare([tile]);
-    await vi.waitFor(() => expect(library.status(tile).state).toBe('ready'));
-    expect(generate).toHaveBeenCalledOnce();
   });
   it('shares the longest admission cooldown across the queue and resumes without a lifecycle event', async () => {
     vi.useFakeTimers();

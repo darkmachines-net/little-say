@@ -1,6 +1,6 @@
-/** @file Verifies stable refresh and Settings controls, responsive creation, floating-action clearance, and draft resumption. */
+/** @file Browser tests verify stable refresh and Settings controls, responsive creation, floating-action clearance, and draft resumption. */
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { mkdir } from 'node:fs/promises';
 import { openExistingLibrary } from './existingLibrary';
 
