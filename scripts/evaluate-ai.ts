@@ -1,9 +1,10 @@
-/** @file Runs billable evaluations of combined board drafting and conversational refinement, reporting quality and timing. */
+/** @file Runs billable evaluations of combined board drafting and conversational refinement, reporting resolved models, quality and timing. */
 
 import { starterLibrary } from '../tests/fixtures/library';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
 import { loadDevelopmentEnv, withDevelopmentApiKey } from './dev-config';
+import { generationSettings } from '../apps/server/src/generation-settings';
 import { openAIProvider } from '../apps/server/src/provider';
 import { boardContext, validateGeneratedBoard, type GeneratedBoard, type ProposalRequest } from '@little-say/core';
 const env = await withDevelopmentApiKey(await loadDevelopmentEnv(fileURLToPath(new URL('../', import.meta.url))));
@@ -61,5 +62,6 @@ for (const fixture of selectedFixtures) {
   } catch (e) { failures++; console.error(JSON.stringify({ fixture: fixture.name, passed: false, error: 'Provider request or output validation failed', type: (e as Error).name, validation: e instanceof ZodError ? e.issues.map(issue => ({ path: issue.path, message: issue.message })) : undefined, status: (e as { status?: number }).status, code: (e as { code?: string }).code })); }
 }
 durations.sort((a, b) => a - b);
-console.log(JSON.stringify({ model: env.OPENAI_DRAFT_MODEL || 'gpt-6-luna', effort: env.OPENAI_DRAFT_REASONING_EFFORT || 'none', refinementModel: env.OPENAI_BOARD_MODEL || 'gpt-6.1-sol', fixtures: selectedFixtures.length, failures, medianMs: durations[Math.floor(durations.length / 2)] ?? null }));
+const { draft, refine } = generationSettings(env);
+console.log(JSON.stringify({ ...draft, refinementModel: refine.model, refinementEffort: refine.effort, fixtures: selectedFixtures.length, failures, medianMs: durations[Math.floor(durations.length / 2)] ?? null }));
 process.exitCode = failures ? 1 : 0;

@@ -1,4 +1,4 @@
-/** @file Verifies prepared board, translation, color image and speech provider requests with mocked transports. */
+/** @file Verifies resolved Luna defaults, literal prompt data, scoped candidate IDs and speech requests. */
 
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -44,7 +44,7 @@ beforeEach(() => vi.clearAllMocks());
 const data = 'Café 牛 "quoted" \\ $& $` $\' $$ {{language}} {{concept}}\nsecond line';
 const concept: PictureConcept = { description: data, features: [data], searchTerms: [data], emojiAccurate: false };
 const environments = [
-  { name: 'default', env: { AAC_OPENAI_KEY: 'synthetic-key' }, board: 'gpt-6.1-sol', effort: 'low', image: 'gpt-image-2.5-flare', speech: 'gpt-realtime-2.1-mini', voice: 'marin' },
+  { name: 'default', env: { AAC_OPENAI_KEY: 'synthetic-key' }, board: 'gpt-6-luna', effort: 'low', image: 'gpt-image-2.5-flare', speech: 'gpt-realtime-2.1-mini', voice: 'marin' },
   { name: 'configured', env: { AAC_OPENAI_KEY: 'synthetic-key', OPENAI_BOARD_MODEL: 'custom-board', OPENAI_REASONING_EFFORT: 'high', OPENAI_IMAGE_MODEL: 'custom-image', OPENAI_SPEECH_MODEL: 'custom-speech', OPENAI_SPEECH_VOICE: 'cedar' }, board: 'custom-board', effort: 'high', image: 'custom-image', speech: 'custom-speech', voice: 'cedar' },
 ];
 
@@ -58,7 +58,7 @@ function expectTextRequest(system: string, input: unknown, name: string) {
 it.each(environments)('keeps board data literal and honors $name model settings', async ({ env, board, effort }) => {
   const provider = openAIProvider(env)!;
   const request: ProposalRequest = { prompt: data, board: null, languageProfile: { defaultLanguage: 'fr-FR', languages: ['fr-FR', 'ja-JP'] }, conversation: { history: [{ prompt: data, reply: data }], draft: null } };
-  const draft = { title: data, explanation: data, needsClarification: false, playLanguages: [], tiles: [], picturePolicy: { mode: 'auto' } };
+  const draft = { title: data, explanation: data, needsClarification: true, playLanguages: [], tiles: [], picturePolicy: { mode: 'auto' } };
   calls.create.mockResolvedValue({ status: 'completed', output: [], output_text: JSON.stringify(draft) });
   expect(await provider.prepare(request, [])).toEqual(draft);
   expect(calls.create.mock.lastCall![0]).toMatchObject({ model: board, reasoning: { effort }, max_output_tokens: 14000, store: false,
@@ -77,7 +77,8 @@ it.each(environments)('keeps board data literal and honors $name model settings'
 it('retains picture protection and locks only deliberate replacement choices', async () => {
   const tile = { existingId: 'cow', label: 'Cow', speech: 'Cow', language: 'en-US', emoji: '🐄', color: 'sage' as const, languageMode: 'fixed' as const, translations: [] };
   const previous = { title: 'Farm', explanation: 'Farm', needsClarification: false, tiles: [{ ...tile, pictureOptions: { locked: true, instruction: '' } }] };
-  const request: ProposalRequest = { prompt: 'Change the words', board: null, conversation: { history: [], draft: previous } };
+  const request: ProposalRequest = { prompt: 'Change the words', conversation: { history: [], draft: previous },
+    board: { id: 'farm', revision: 1, title: 'Farm', tiles: [{ ...tile, id: 'cow', hasPhoto: false }] } };
   const provider = openAIProvider({ AAC_OPENAI_KEY: 'synthetic-key' })!;
   for (const [replacePicture, pictureInstruction, pictureMode, locked] of [
     [false, '', null, true], [true, '', null, false], [true, 'A red cow', null, true], [true, '', 'library', true],
@@ -100,11 +101,11 @@ it.each(environments)('passes actual candidate pixels and bounded generation opt
   calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { tiles: [{ id: 'tile-1', concept }] } });
   await pictures.analyze(analysis);
   expectTextRequest(picturePrompts.analysis, analysis, 'picture_concepts');
-  calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { id: candidate.id } });
+  calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { id: '1-1' } });
   expect(await pictures.select(concept, [candidate], [data], signal)).toBe(candidate.id);
-  expect(calls.parse).toHaveBeenLastCalledWith(expect.objectContaining({ model: board, store: false, input: [
+  expect(calls.parse).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'gpt-6-luna', reasoning: { effort: 'low' }, store: false, input: [
     { role: 'system', content: pictureSelectionInstructions },
-    { role: 'user', content: [{ type: 'input_text', text: JSON.stringify({ concept, neighbors: [data] }) }, { type: 'input_text', text: JSON.stringify({ id: candidate.id, name: data }) }, pixels] },
+    { role: 'user', content: [{ type: 'input_text', text: JSON.stringify({ concept, neighbors: [data] }) }, { type: 'input_text', text: JSON.stringify({ id: '1-1', name: data }) }, pixels] },
   ] }), { signal });
   calls.generate.mockResolvedValue({ data: [{ b64_json: Buffer.from('image').toString('base64') }] });
   expect(await pictures.generate(concept, signal)).toEqual(Buffer.from('image'));
@@ -116,6 +117,49 @@ it.each(environments)('passes actual candidate pixels and bounded generation opt
     { role: 'user', content: [{ type: 'input_text', text: JSON.stringify({ id: candidate.id, concept }) }, pixels] },
   ] }), { timeout: 50000 });
   expect(calls.client).toHaveBeenCalledWith({ apiKey: 'synthetic-key', timeout: 180000, maxRetries: 0 });
+});
+
+const asset = { id: 'shared-asset', name: 'drawing', bytes: Buffer.from('pixels') };
+const batch = [
+  { id: 'tile-91', concept, candidates: [asset, { ...asset, id: 'other-asset' }] },
+  { id: 'tile-4', concept, candidates: [asset] },
+];
+
+it('scopes aliases to each card, keeps pixels adjacent and restores original IDs after out-of-order replies', async () => {
+  const pictures = openAIPictureProvider({
+    AAC_OPENAI_KEY: 'test', OPENAI_PICTURE_MATCH_MODEL: 'matcher', OPENAI_PICTURE_MATCH_REASONING_EFFORT: 'medium',
+  })!;
+  const signal = new AbortController().signal;
+  calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { selections: [
+    { id: '2', candidate: '2-1' }, { id: '1', candidate: '1-2' },
+  ] } });
+  await expect(pictures.selectBatch!(batch, [], signal)).resolves.toEqual([
+    { id: 'tile-91', candidate: 'other-asset' }, { id: 'tile-4', candidate: 'shared-asset' },
+  ]);
+  const body = calls.parse.mock.calls[0][0];
+  expect(body).toMatchObject({ model: 'matcher', reasoning: { effort: 'medium' }, store: false });
+  expect(JSON.stringify(body.input)).not.toMatch(/tile-91|tile-4|shared-asset|other-asset/);
+  const content = body.input[1].content;
+  for (const [index, alias] of [[2, '1-1'], [4, '1-2'], [7, '2-1']] as const) {
+    expect(JSON.parse(content[index].text)).toEqual({ card: alias[0], candidate: alias, name: asset.name });
+    expect(content[index + 1].image_url).toBe('data:image/png;base64,' + asset.bytes.toString('base64'));
+  }
+  calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { selections: [{ id: '1', candidate: '1-1' }] } });
+  await expect(pictures.validate!(concept, asset, [], signal)).resolves.toBe(true);
+  calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { selections: [{ id: '1', candidate: null }] } });
+  await expect(pictures.validate!(concept, asset, [], signal)).resolves.toBe(false);
+});
+
+it.each([
+  ['cross-card', '1', '2-1'], ['raw', '1', asset.id], ['empty', '1', ''], ['unknown', '1', '1-3'],
+  ['duplicate card', '2', null], ['extra card', '3', null],
+])('rejects a %s selection without a paid retry', async (_label, id, candidate) => {
+  const pictures = openAIPictureProvider({ AAC_OPENAI_KEY: 'test' })!;
+  calls.parse.mockResolvedValue({ status: 'completed', output_parsed: { selections: [
+    { id, candidate }, { id: '2', candidate: null },
+  ] } });
+  await expect(pictures.selectBatch!(batch, [], new AbortController().signal)).rejects.toThrow(/picture selection/);
+  expect(calls.parse).toHaveBeenCalledOnce();
 });
 
 it.each(environments)('uses $name speech settings with literal language and text input', async ({ env, speech, voice }) => {

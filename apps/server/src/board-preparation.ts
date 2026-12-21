@@ -1,4 +1,4 @@
-/** @file Publishes validated words early and coordinates cancellable picture batches with generic reuse. */
+/** @file Publishes validated words and resolves cancellable picture batches with generic reuse and emoji collision checks. */
 
 import { createHash } from 'node:crypto';
 import { cacheStore, type CacheStore } from './hosting/storage';
@@ -8,7 +8,7 @@ import { draftFailure, draftRequestId, type DraftFailure } from './draft-diagnos
 import { PictureJobs } from './pictures/jobs';
 import { searchPictures } from './pictures/catalog';
 import { GenericContent } from './generic-content';
-import { genericConcept, canonicalPictureConcept } from './generic-concepts';
+import { ambiguousEmoji, genericConcept, canonicalPictureConcept } from './generic-concepts';
 import { PictureScheduler } from './picture-scheduler';
 import { type SpeechCache } from './speech-cache';
 
@@ -153,7 +153,7 @@ export class BoardPreparation {
           const seeded = await this.pictures.generatedSeed(known.id);
           if (seeded) { state.result = seeded; state.state = 'ready'; await this.content.rememberPicture(known, seeded); this.metric?.({ operation: 'seed-hit', count: 1 }); return; }
         }
-        const emojiAccurate = concept.emojiAccurate && !instruction && !proposal.tiles.some(other => other !== tile && other.emoji === tile.emoji && other.pictureConcept?.description !== concept.description);
+        const emojiAccurate = concept.emojiAccurate && !instruction && !ambiguousEmoji(tile, proposal.tiles);
         if (mode === 'auto' && emojiAccurate) { state.state = 'ready'; return; }
         const requiredConcept = instruction ? { ...concept, features: [...concept.features, `Picture requirement: ${instruction}`] } : concept;
         state.state = 'queued'; pending.push({ index, concept: requiredConcept, mode, instruction, regenerate });
