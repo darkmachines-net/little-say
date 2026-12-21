@@ -1,4 +1,4 @@
-# Validates Terraform and mocked readiness plans, builds and lints the app, and tests with virtual audio.
+# Validates Terraform and mocked readiness plans, builds and lints the app, and tests Little Lab and product browsers with virtual audio.
 name: Check
 on:
   pull_request:
@@ -81,6 +81,8 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=little_say_test_audio
           pactl set-default-sink little_say_test_audio
+      - name: Validate Little Lab with offline providers
+        run: npm run test:lab
       - name: Validate speech in Chromium and Firefox
         run: npm run test:web -- tests/web/speech.spec.ts
       - run: npm run test:web -- tests/web/safe-area.spec.ts
