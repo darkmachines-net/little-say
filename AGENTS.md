@@ -18,3 +18,9 @@ Run `npm run lint` to enforce file overviews and public-callable JSDoc using the
 Use the single protected Release workflow and the pinned toolkit; keep package/workflow SHAs identical with the toolkit pin updater. Consumers own only application metadata, source boundaries and validation. Runtime is the shared mobile major; EAS owns independent platform build counters. Never add consumer lifecycle, recovery or retained-artifact wrappers.
 
 Failed or uncertain prior attempts must not block a fresh release. Preserve consumed reservations and confirmed success baselines, reuse confirmed operations on job retries and retain duplicate protection within each attempt, and accept possible redundant delivery after a lost provider acknowledgement.
+
+## Codex Cloud
+
+For the managed Little Say checkout, follow the [cloud task bootstrap](scripts/cloud/README.md)
+after every refresh and source `scripts/cloud/env.sh` in each new shell.
+Run service and browser stages sequentially. Keep local developer and release workflows separate.

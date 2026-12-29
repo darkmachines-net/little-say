@@ -12,6 +12,8 @@ Shield does not generally require you to publish your source code or modificatio
 
 Dependencies, Unicode/CLDR data and third-party picture libraries retain their own licenses and attribution requirements; see [NOTICE](NOTICE) and [picture sources](apps/server/src/pictures/README.md#catalog-and-attribution). The software license does not grant trademark rights in the Little Say name or mountain identity, or permission to imply official endorsement.
 
+For Codex Cloud, follow the [cloud setup and QA guide](scripts/cloud/README.md).
+
 ## Run locally
 
 Use Node 24 and Docker Desktop with Linux containers. No cloud account is needed. From the repository root:
