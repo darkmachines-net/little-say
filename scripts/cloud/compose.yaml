@@ -1,0 +1,8 @@
+# Pass the host trust bundle only to the Auth build on managed cloud machines.
+services:
+  auth:
+    build:
+      secrets: [cloud_ca]
+secrets:
+  cloud_ca:
+    file: /etc/ssl/certs/ca-certificates.crt

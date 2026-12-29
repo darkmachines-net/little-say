@@ -55,8 +55,9 @@ export async function runningLocalPorts(root: string, host: string, optional = f
 /** Run Compose for the named checkout/test project; cancellation stops the CLI but preserves its persistent containers. */
 export async function localCompose(root: string, env: NodeJS.ProcessEnv, args: string[], signal?: AbortSignal) {
   if (!/^little-say-[a-z0-9-]+$/.test(env.COMPOSE_PROJECT_NAME || '')) throw new Error('A checkout-owned Compose project is required.');
+  const cloud = env.LITTLE_SAY_CLOUD === '1' ? ['--file', resolve(root, 'scripts/cloud/compose.yaml')] : [];
   try {
-    const result = await execute('docker', ['compose', '--project-name', env.COMPOSE_PROJECT_NAME!, '--file', resolve(root, 'compose.yaml'), ...args], { cwd: root, env, signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+    const result = await execute('docker', ['compose', '--project-name', env.COMPOSE_PROJECT_NAME!, '--file', resolve(root, 'compose.yaml'), ...cloud, ...args], { cwd: root, env, signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
     if (result.stdout.trim()) console.log(result.stdout.trim());
   } catch (error) {
     const failure = error as Error & { stderr?: string };
